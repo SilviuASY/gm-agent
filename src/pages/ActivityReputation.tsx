@@ -76,7 +76,7 @@ interface SuccessModalData {
 import type { ReactNode, CSSProperties } from "react";
 import { FiArrowLeft, FiArrowRight, FiArrowUpRight, FiAward, FiAlertTriangle, FiBarChart2, FiCheckCircle,
   FiCheckSquare, FiChevronDown, FiCode, FiCopy, FiCpu, FiCreditCard, FiInfo,
-  FiLayers, FiRefreshCw, FiSearch, FiSun, FiActivity, FiStar, FiClock, FiLock } from "react-icons/fi";
+  FiLayers, FiRefreshCw, FiSearch, FiSun, FiActivity, FiStar, FiClock, FiLock, FiShield } from "react-icons/fi";
 
 const pageStyles = `
 /* Agent Protocol / Soneium: dashboard design system.
@@ -3114,6 +3114,79 @@ const pageStyles = `
   .ar-page .ar-stat-primary,.ar-page .ar-motion-entry { animation: none !important; }
 }
 
+
+/* V12 — targeted Signature Edition refinements. Wallpaper and existing cards unchanged. */
+.ar-page .ar-network-warning {
+  position: relative;
+  margin-top: 14px;
+  margin-bottom: calc(-1 * clamp(16px,2.1vw,32px));
+  min-height: 65px;
+  padding: 12px 16px;
+  gap: 12px;
+  border: 1px solid #e8bc7259;
+  border-radius: 14px;
+  background: linear-gradient(110deg,#352b22f5 0%,#201c23f5 56%,#191b29f5 100%);
+  box-shadow: inset 0 1px 0 #f7d99a22,0 8px 26px #0005;
+  animation: ar-network-notice-in .34s cubic-bezier(.22,.74,.24,1) both;
+}
+.ar-page .ar-network-warning-icon,
+.ar-page .ar-fee-icon {
+  flex: 0 0 38px;
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+}
+.ar-page .ar-network-warning-icon {
+  color: #ffda95;
+  background: #e8bc7215;
+  border: 1px solid #e8bc7240;
+  box-shadow: inset 0 1px 0 #fff1;
+}
+.ar-page .ar-network-warning > div { min-width: 0; }
+.ar-page .ar-network-warning strong { display: block; color: #ffe7b9; font-size: 13px; }
+.ar-page .ar-network-warning p { font-size: 12px; line-height: 1.5; }
+.ar-page .ar-network-warning .ar-btn { flex-shrink: 0; min-height: 38px; }
+@keyframes ar-network-notice-in {
+  from { opacity: 0; transform: translateY(-5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.ar-page .ar-fee-disclosure {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 12px 16px;
+  border: 1px solid #b9c9ee27;
+  border-radius: 13px;
+  background: linear-gradient(110deg,#24283ac9,#151925eb 70%,#111722e8);
+  box-shadow: inset 0 1px 0 #e3eaff10,0 5px 16px #02040b38;
+}
+.ar-page .ar-fee-icon {
+  color: #c7b9f4;
+  background: linear-gradient(145deg,#b4a0f41a,#888eb310);
+  border: 1px solid #bbabf33a;
+}
+.ar-page .ar-fee-copy { min-width: 0; }
+.ar-page .ar-fee-copy strong {
+  display: block;
+  color: #e6e9f4;
+  font-size: 12px;
+  font-weight: 690;
+  line-height: 1.4;
+  margin-bottom: 3px;
+}
+.ar-page .ar-fee-copy p { margin: 0; color: #b7c1d5; font-size: 11.5px; line-height: 1.55; }
+@media (max-width: 600px) {
+  .ar-page .ar-network-warning { margin-top: 10px; margin-bottom: -14px; padding: 12px; }
+  .ar-page .ar-network-warning > div { flex: 1 1 0; }
+  .ar-page .ar-network-warning .ar-btn { flex-basis: 100%; }
+  .ar-page .ar-fee-disclosure { align-items: flex-start; padding: 12px; gap: 10px; }
+  .ar-page .ar-fee-icon { flex-basis: 34px; width: 34px; height: 34px; }
+}
+@media (prefers-reduced-motion: reduce) { .ar-page .ar-network-warning { animation: none !important; } }
+
 `;
 
 // One delegated pointer listener and viewport observer, with no render loop.
@@ -4261,6 +4334,16 @@ const updateLeaderboardScore = async () => {
         </header>
 
         <main className="ar-shell ar-main">
+          {isConnected && !isCorrectChain && (
+            <div className="ar-notice ar-notice-warning ar-network-warning" role="alert">
+              <span className="ar-network-warning-icon" aria-hidden="true"><FiAlertTriangle size={18}/></span>
+              <div>
+                <strong>Switch to Soneium</strong>
+                <p>Your reputation and Genesis IP are on Soneium. Switch networks to continue.</p>
+              </div>
+              <button type="button" className="ar-btn ar-btn-purple" onClick={() => switchChain?.({ chainId: SONEIUM_CHAIN_ID })}>Switch network</button>
+            </div>
+          )}
           <section id="overview" className="ar-intro" aria-label="Activity and Reputation overview">
             <div className="ar-intro-copy ar-reveal">
               <div className="ar-intro-network">
@@ -4327,16 +4410,6 @@ const updateLeaderboardScore = async () => {
             />
           </section>
 
-          {isConnected && !isCorrectChain && (
-            <div className="ar-notice ar-notice-warning" role="alert">
-              <FiAlertTriangle size={22}/>
-              <div>
-                <strong>Switch to Soneium</strong>
-                <p>Switch networks to see your personal reputation and complete on-chain actions.</p>
-              </div>
-              <button type="button" className="ar-btn ar-btn-purple" onClick={() => switchChain?.({ chainId: SONEIUM_CHAIN_ID })}>Switch network</button>
-            </div>
-          )}
           {!isConnected && (
             <div className="ar-notice" role="status">
               <FiInfo size={20}/>
@@ -4548,7 +4621,13 @@ const updateLeaderboardScore = async () => {
                 ))}
               </div>
             )}
-            <p className="ar-partner-hint">Protocol and external fees are shown separately. Network gas is additional; your wallet displays the transaction details before confirmation.</p>
+            <aside className="ar-partner-hint ar-fee-disclosure" aria-label="Transaction fee information">
+              <span className="ar-fee-icon" aria-hidden="true"><FiShield size={18}/></span>
+              <div className="ar-fee-copy">
+                <strong>Transparent transaction fees</strong>
+                <p>Protocol and partner fees are disclosed separately. Network gas is additional. Review the total transaction cost in your wallet before confirming.</p>
+              </div>
+            </aside>
           </section>
 
           <footer className="ar-footer" aria-label="Agent Protocol footer">

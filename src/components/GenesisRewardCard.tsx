@@ -1,10 +1,12 @@
 // src/components/GenesisRewardCard.tsx
-// Standalone Genesis IP experience; no new dependencies or contract changes.
+// Standalone Genesis IP experience; V4 supply read is independent of wallet and score API.
 import { useToast } from "@chakra-ui/react";
 import { useAccount, useChainId, usePublicClient, useWriteContract } from "wagmi";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { createPublicClient, fallback, http } from "viem";
+import { soneium } from "viem/chains";
 import { useId, useRef, useState } from "react";
-import { FiArrowRight, FiArrowUpRight, FiAward, FiCheckCircle, FiChevronDown, FiInfo, FiLayers, FiRefreshCw } from "react-icons/fi";
+import { FiArrowRight, FiArrowUpRight, FiAward, FiCheckCircle, FiChevronDown, FiInfo, FiLayers, FiRefreshCw, FiShield, FiCpu, FiFileText, FiGlobe, FiGitBranch } from "react-icons/fi";
 import { GENESIS_IP_CONTRACT, GENESIS_IP_OPENSEA, GENESIS_IP_THRESHOLD, SONEIUM_CHAIN_ID } from "../constants/contracts";
 import { agentGenesisIPABI } from "../abi/AgentGenesisIPABI";
 import { fetchGenesisAuthorization, genesisQueryKey, useGenesisReputation } from "../hooks/useGenesisReputation";
@@ -15,6 +17,37 @@ type GenesisRewardCardProps = {
   /** Reuse the parent query when the page already reads season reputation. */
   status?: ReturnType<typeof useGenesisReputation>;
 };
+
+// Read-only dedicated Soneium client. No signer, API key or wallet access.
+const supplyClient = createPublicClient({
+  chain: soneium,
+  transport: fallback([
+    http("https://rpc.soneium.org/", { timeout: 8000, retryCount: 0 }),
+    http("https://soneium-mainnet.rpc.sentio.xyz", { timeout: 8000, retryCount: 0 }),
+  ], { retryCount: 0 }),
+});
+const supplyQueryKey = ["genesis-collection-supply", SONEIUM_CHAIN_ID, GENESIS_IP_CONTRACT] as const;
+const EXPECTED_CAP = 4999n;
+
+async function readCollectionSupply() {
+  const blockNumber = await supplyClient.getBlockNumber();
+  const common = { address: GENESIS_IP_CONTRACT, abi: agentGenesisIPABI, blockNumber } as const;
+  const [version, minted] = await Promise.all([
+    supplyClient.readContract({ ...common, functionName: "implementationVersion" }),
+    supplyClient.readContract({ ...common, functionName: "totalSupply" }),
+  ]);
+  // The old implementation does not have a supply cap. Never advertise one early.
+  if (version < 4n) return { verified: false as const, minted, blockNumber };
+  const [cap, remaining, communityRemaining] = await Promise.all([
+    supplyClient.readContract({ ...common, functionName: "MAX_SUPPLY" }),
+    supplyClient.readContract({ ...common, functionName: "remainingSupply" }),
+    supplyClient.readContract({ ...common, functionName: "communityRemaining" }),
+  ]);
+  if (cap !== EXPECTED_CAP || minted > cap || remaining !== cap - minted || communityRemaining > remaining) {
+    throw new Error("Collection cap or supply differs from the expected contract state.");
+  }
+  return { verified: true as const, cap, minted, remaining, communityRemaining, blockNumber };
+}
 
 const styles = `
 .gr-root {
@@ -564,6 +597,42 @@ const styles = `
 @media (prefers-reduced-motion:reduce) {
   .gr-root *,.gr-root *::before,.gr-root *::after {animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;}
 }
+
+/* V12 compact, independently verified collection supply. */
+.gr-supply {
+  position: relative;
+  display: grid;
+  gap: 7px;
+  margin-top: 15px;
+  padding: 12px 14px;
+  border: 1px solid #e3c18b3b;
+  border-radius: 13px;
+  background: radial-gradient(ellipse at 2% 0%,#eac48b14,transparent 58%),linear-gradient(125deg,#2c2833d9,#151a27f2 70%);
+  box-shadow: inset 0 1px 0 #f8dca318,0 6px 18px #0002;
+}
+.gr-supply-kicker { display:flex; align-items:center; gap:6px; color:#e7c58d; font-size:10px; font-weight:720; letter-spacing:.11em; }
+.gr-supply-title { display:block; font-size:clamp(21px,2.25cqw,26px); font-weight:750; line-height:1.12; color:#fff0d6; letter-spacing:-.035em; font-variant-numeric:tabular-nums; }
+.gr-root .gr-supply-tagline { color:#bfc7d9; font-size:11.5px; line-height:1.45; }
+.gr-supply-rule { height:1px; background:linear-gradient(90deg,#ebca9036,#aebde31b); }
+.gr-supply-meta { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:5px 9px; font-size:11px; color:#b7c2d6; }
+.gr-supply-meta strong { color:#f6dfa9; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.gr-supply-track { height:5px; border-radius:30px; background:#0b0d17; border:1px solid #c6d3f522; overflow:hidden; }
+.gr-supply-track span { display:block; height:100%; border-radius:30px; background:linear-gradient(90deg,#c59c5b,#f4d18e); transition:width .5s var(--gr-ease); }
+.gr-supply-foot { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:5px 9px; font-size:10px; color:#aab6cb; line-height:1.45; }
+.gr-supply-status { display:inline-flex; gap:5px; align-items:center; color:#f1d49a; font-weight:660; }
+.gr-supply-status[data-verified=true] { color:#98e6ca; }
+.gr-supply-refresh { appearance:none; padding:3px; border:0; border-radius:5px; background:transparent; color:#aeb9ce; display:inline-grid; place-items:center; }
+.gr-supply-refresh:hover:not(:disabled) { color:#f8dfaf; background:#eac48b15; }
+.gr-supply-refresh:disabled { opacity:.5; }
+.gr-ip-note .gr-roadmap-title { color:#f6e8d0; font-size:15px; line-height:1.35; letter-spacing:-.015em; }
+.gr-roadmap-topics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; margin:4px 0; }
+.gr-roadmap-topics span { display:flex; align-items:center; gap:6px; min-width:0; padding:7px 8px; border-radius:8px; background:#a6a8dc0b; border:1px solid #b3b9e31b; color:#d5d9ec; font-size:10.5px; line-height:1.4; }
+.gr-roadmap-topics svg { flex-shrink:0; color:#c6b5f3; }
+.gr-roadmap-topics span:nth-child(2) svg {color:#ebc58b;}
+.gr-roadmap-topics span:nth-child(3) svg {color:#83d8df;}
+.gr-ip-note .gr-roadmap-disclaimer { font-size:10.5px; color:#aeb8cc; padding-top:7px; border-top:1px solid #b6bce31c; }
+@container genesis-card (max-width: 365px) { .gr-roadmap-topics { grid-template-columns:1fr; } }
+
 `;
 
 function Meter({ value, label, tone, unknown }: { value: number; label: string; tone?: string; unknown?: boolean }) {
@@ -584,6 +653,16 @@ export function GenesisRewardCard({ status: parentStatus, variant = "compact" }:
   const client = usePublicClient({ chainId: SONEIUM_CHAIN_ID });
   const queryClient = useQueryClient();
   const toast = useToast();
+  const supply = useQuery({
+    queryKey: supplyQueryKey,
+    queryFn: readCollectionSupply,
+    staleTime: 15000,
+    refetchInterval: 30000,
+    retry: 1,
+  });
+  const verifiedSupply = supply.data?.verified ? supply.data : undefined;
+  const soldOut = verifiedSupply?.communityRemaining === 0n;
+  const supplyCurrent = !!verifiedSupply && !supply.isError;
   const [pending, setPending] = useState(false);
   const [phase, setPhase] = useState("Requesting authorization...");
   const [confirmedWallet, setConfirmedWallet] = useState<string | null>(null);
@@ -594,11 +673,12 @@ export function GenesisRewardCard({ status: parentStatus, variant = "compact" }:
   const data = active && status.data?.wallet?.toLowerCase() === address?.toLowerCase() ? status.data : undefined;
   const score = !active || status.isError ? undefined : data?.score;
   const claimed = active && (!!data?.claimed || (!!address && confirmedWallet === address.toLowerCase()));
-  const eligible = active && !!data?.eligible && data.mintEnabled && !claimed && !status.isError && !status.isFetching && (score ?? -1) >= GENESIS_IP_THRESHOLD;
+  const eligible = active && !!data?.eligible && data.mintEnabled && !claimed && !soldOut && !status.isError && !status.isFetching && (score ?? -1) >= GENESIS_IP_THRESHOLD;
   const progress = score === undefined ? 0 : Math.min(100, (score / GENESIS_IP_THRESHOLD) * 100);
   const stateLabel = !isConnected ? "Connect wallet"
     : !active ? "Wrong network"
     : claimed ? "Claimed"
+    : soldOut ? "Sold out"
     : status.isError ? "Score unavailable"
     : !data || status.isLoading ? "Verifying"
     : status.isFetching ? "Refreshing"
@@ -607,6 +687,7 @@ export function GenesisRewardCard({ status: parentStatus, variant = "compact" }:
     : "Coming soon";
   const progressLabel = !isConnected ? "Connect your wallet to check your season reputation." : !active ? "Switch to Soneium to verify your reputation." : status.isError
     ? "Reputation verification is temporarily unavailable. Refresh to retry."
+    : soldOut ? "All community Genesis IP collectibles have been claimed."
     : score === undefined
       ? "Checking confirmed season activity..."
       : score >= GENESIS_IP_THRESHOLD
@@ -643,6 +724,7 @@ export function GenesisRewardCard({ status: parentStatus, variant = "compact" }:
       setPending(false);
       void queryClient.invalidateQueries({ queryKey: genesisQueryKey(wallet) });
       void queryClient.invalidateQueries({ queryKey: ["genesis-leaderboard"] });
+      void queryClient.invalidateQueries({ queryKey: supplyQueryKey });
     }
   }
 
@@ -670,6 +752,25 @@ export function GenesisRewardCard({ status: parentStatus, variant = "compact" }:
           <div className="gr-hero-tags">
             <span className="gr-chip gr-chip-gold">ERC-721 · AGIP</span>
             <span className="gr-chip">Transferable</span>
+          </div>
+          <div className="gr-supply" aria-label="Genesis collection supply">
+            <div className="gr-supply-kicker"><FiLayers size={13} aria-hidden="true"/> GENESIS COLLECTION</div>
+            <strong className="gr-supply-title">{verifiedSupply ? `Limited to ${verifiedSupply.cap.toLocaleString("en-US")}` : supply.isError ? "Supply verification unavailable" : supply.data ? "Supply cap pending" : "Verifying collection supply"}</strong>
+            <p className="gr-supply-tagline">Earned through reputation. Built for the ecosystem.</p>
+            <div className="gr-supply-rule"/>
+            <div className="gr-supply-meta">
+              <span>Collection supply</span>
+              <strong>{verifiedSupply ? `${verifiedSupply.minted.toLocaleString("en-US")} / ${verifiedSupply.cap.toLocaleString("en-US")}` : supply.data ? `${supply.data.minted.toLocaleString("en-US")} minted` : "—"}</strong>
+            </div>
+            {verifiedSupply && <div className="gr-supply-track" role="progressbar" aria-label="Collection minted" aria-valuemin={0} aria-valuemax={Number(verifiedSupply.cap)} aria-valuenow={Number(verifiedSupply.minted)}><span style={{width: `${Number(verifiedSupply.minted) / Number(verifiedSupply.cap) * 100}%`}}/></div>}
+            <div className="gr-supply-foot">
+              <span className="gr-supply-status" data-verified={supplyCurrent}>
+                {supplyCurrent ? <FiShield size={12}/> : <FiInfo size={12}/>}
+                {supplyCurrent ? "On-chain verified" : verifiedSupply ? "Last verified · refresh unavailable" : supply.isError ? "Unable to verify cap" : supply.data ? "Cap upgrade not active" : "Reading Soneium"}
+              </span>
+              <button type="button" className="gr-supply-refresh" aria-label="Refresh collection supply" title={supply.data ? `Read at block ${supply.data.blockNumber.toLocaleString("en-US")}` : "Refresh collection supply"} disabled={supply.isFetching} onClick={() => void supply.refetch()}><FiRefreshCw size={12} className={supply.isFetching ? "gr-spin" : ""}/></button>
+            </div>
+            {verifiedSupply && <div className="gr-supply-foot"><span>{verifiedSupply.communityRemaining.toLocaleString("en-US")} community claims remaining</span><span>Block {verifiedSupply.blockNumber.toLocaleString("en-US")}</span></div>}
           </div>
           <div className="gr-hero-links">
             <a className="gr-link" href={GENESIS_IP_OPENSEA} target="_blank" rel="noopener noreferrer">
@@ -731,6 +832,7 @@ export function GenesisRewardCard({ status: parentStatus, variant = "compact" }:
               : eligible ? <>Mint Genesis IP <FiArrowRight size={16}/></>
               : !isConnected ? "Connect wallet to mint"
               : !active ? "Switch to Soneium"
+              : soldOut ? "Community allocation sold out"
               : status.isError ? "Score verification unavailable"
               : status.isLoading || !data ? "Verifying reputation…"
               : data.mintEnabled && status.isFetching ? "Refreshing reputation…"
@@ -762,12 +864,21 @@ export function GenesisRewardCard({ status: parentStatus, variant = "compact" }:
           <div className="gr-genesis-step">
             <span className="gr-icon-box"><FiCheckCircle/></span>
             <h3>Claim Genesis</h3>
-            <p>One community claim per wallet when mint opens.</p>
+            <p>One community claim per wallet while mint is available.</p>
           </div>
         </div>
         <div className="gr-ip-note">
           <h3>Tokenized IP &amp; licensing roadmap</h3>
-          <p>Our vision explores programmable licensing through the proposed ERC-8432 standard, connecting digital characters, AI agents and on-chain experiences. Licensing is not yet a live feature.</p>
+          <h4 className="gr-roadmap-title">Beyond collectibles. Towards programmable IP.</h4>
+          <p>Genesis IP is the foundation of our vision for a new generation of digital intellectual property on Soneium — where original characters, autonomous AI agents and on-chain reputation converge.</p>
+          <p>Through the proposed ERC-8432 standard, we aim to explore programmable licensing, creator-controlled permissions and new ways for digital characters to participate across decentralized experiences.</p>
+          <div className="gr-roadmap-topics" aria-label="Areas of future exploration">
+            <span><FiCpu size={13} aria-hidden="true"/>AI Agent Integration</span>
+            <span><FiFileText size={13} aria-hidden="true"/>Programmable Licensing</span>
+            <span><FiGitBranch size={13} aria-hidden="true"/>Digital IP Identity</span>
+            <span><FiGlobe size={13} aria-hidden="true"/>On-chain Experiences</span>
+          </div>
+          <p className="gr-roadmap-disclaimer">Licensing is part of the development roadmap and is not currently live. NFT ownership does not automatically grant commercial or copyright rights.</p>
           <details>
             <summary><span className="gr-inline"><FiInfo size={15}/> Ownership, distribution &amp; creator rights</span><FiChevronDown size={16}/></summary>
             <div className="gr-detail-content">

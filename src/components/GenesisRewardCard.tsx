@@ -598,33 +598,86 @@ const styles = `
   .gr-root *,.gr-root *::before,.gr-root *::after {animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;}
 }
 
-/* V12 compact, independently verified collection supply. */
-.gr-supply {
-  position: relative;
-  display: grid;
-  gap: 7px;
-  margin-top: 15px;
-  padding: 12px 14px;
-  border: 1px solid #e3c18b3b;
-  border-radius: 13px;
-  background: radial-gradient(ellipse at 2% 0%,#eac48b14,transparent 58%),linear-gradient(125deg,#2c2833d9,#151a27f2 70%);
-  box-shadow: inset 0 1px 0 #f8dca318,0 6px 18px #0002;
+/* V12.1 — integrated collection information and compact Genesis hierarchy.
+   No mint, authorization, RPC, supply or eligibility logic is changed. */
+.gr-genesis-overview {
+  display:flex;
+  flex-direction:column;
+  align-self:start;
+  min-width:0;
+  gap:15px;
 }
-.gr-supply-kicker { display:flex; align-items:center; gap:6px; color:#e7c58d; font-size:10px; font-weight:720; letter-spacing:.11em; }
-.gr-supply-title { display:block; font-size:clamp(21px,2.25cqw,26px); font-weight:750; line-height:1.12; color:#fff0d6; letter-spacing:-.035em; font-variant-numeric:tabular-nums; }
-.gr-root .gr-supply-tagline { color:#bfc7d9; font-size:11.5px; line-height:1.45; }
-.gr-supply-rule { height:1px; background:linear-gradient(90deg,#ebca9036,#aebde31b); }
-.gr-supply-meta { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:5px 9px; font-size:11px; color:#b7c2d6; }
-.gr-supply-meta strong { color:#f6dfa9; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; }
-.gr-supply-track { height:5px; border-radius:30px; background:#0b0d17; border:1px solid #c6d3f522; overflow:hidden; }
-.gr-supply-track span { display:block; height:100%; border-radius:30px; background:linear-gradient(90deg,#c59c5b,#f4d18e); transition:width .5s var(--gr-ease); }
-.gr-supply-foot { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:5px 9px; font-size:10px; color:#aab6cb; line-height:1.45; }
-.gr-supply-status { display:inline-flex; gap:5px; align-items:center; color:#f1d49a; font-weight:660; }
-.gr-supply-status[data-verified=true] { color:#98e6ca; }
-.gr-supply-refresh { appearance:none; padding:3px; border:0; border-radius:5px; background:transparent; color:#aeb9ce; display:inline-grid; place-items:center; }
-.gr-supply-refresh:hover:not(:disabled) { color:#f8dfaf; background:#eac48b15; }
-.gr-supply-refresh:disabled { opacity:.5; }
-.gr-ip-note .gr-roadmap-title { color:#f6e8d0; font-size:15px; line-height:1.35; letter-spacing:-.015em; }
+.gr-supply {
+  min-width:0;
+  display:grid;
+  gap:7px;
+  padding-top:13px;
+  border-top:1px solid #e3c18b36;
+}
+.gr-supply-main {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) max-content;
+  align-items:center;
+  gap:10px 18px;
+}
+.gr-supply-identity {min-width:0;display:grid;gap:4px;}
+.gr-supply-kicker {display:flex;align-items:center;gap:6px;color:#e7c58d;font-size:10px;font-weight:720;letter-spacing:.105em;}
+.gr-supply-title {display:block;font-size:clamp(19px,2.1cqw,24px);font-weight:750;line-height:1.15;color:#fff0d6;letter-spacing:-.035em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
+.gr-root .gr-supply-tagline {color:#bfc7d9;font-size:11.5px;line-height:1.45;}
+.gr-supply-meta {display:grid;justify-items:end;align-content:center;gap:3px;font-size:11px;color:#b7c2d6;}
+.gr-supply-meta strong {color:#f6dfa9;font-size:clamp(15px,1.6cqw,20px);line-height:1.2;font-weight:720;font-variant-numeric:tabular-nums;white-space:nowrap;}
+.gr-supply-track {height:6px;border-radius:30px;background:#0b0d17;border:1px solid #c6d3f522;overflow:hidden;}
+.gr-supply-track span {display:block;height:100%;border-radius:30px;background:linear-gradient(90deg,#c59c5b,#f4d18e);transition:width .5s var(--gr-ease);}
+.gr-supply-foot {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;font-size:10.5px;color:#aab6cb;line-height:1.45;}
+.gr-supply-status {display:inline-flex;gap:5px;align-items:center;color:#f1d49a;font-weight:660;}
+.gr-supply-status[data-verified=true] {color:#98e6ca;}
+.gr-supply-refresh {appearance:none;padding:4px;border:0;border-radius:5px;background:transparent;color:#aeb9ce;display:inline-grid;place-items:center;min-width:24px;min-height:24px;}
+.gr-supply-refresh:hover:not(:disabled) {color:#f8dfaf;background:#eac48b15;}
+.gr-supply-refresh:disabled {opacity:.5;}
+/* Artwork sets a sensible desktop row height, not the supply text. */
+.gr-root.gr-showcase .gr-genesis-layout {padding:clamp(18px,2cqw,26px);gap:clamp(14px,1.8cqw,25px);}
+.gr-root.gr-showcase .gr-genesis-copy .gr-intro-network {margin-bottom:9px;}
+.gr-root.gr-showcase .gr-genesis-copy h2 {font-size:clamp(30px,3.8cqw,44px);}
+.gr-root.gr-showcase .gr-genesis-copy h3 {margin-top:8px;}
+.gr-root.gr-showcase .gr-genesis-copy > p {margin-top:10px;line-height:1.57;}
+.gr-root.gr-showcase .gr-hero-tags,.gr-root.gr-showcase .gr-hero-links {margin-top:11px;}
+.gr-root.gr-showcase .gr-claim {gap:10px;padding:16px;}
+.gr-root.gr-showcase .gr-claim-facts > div {padding:9px;}
+.gr-root.gr-showcase .gr-claim .gr-btn-gold {min-height:42px;}
+.gr-root.gr-showcase .gr-progress-meta {margin-bottom:5px;}
+.gr-root.gr-showcase .gr-claim-progress p {margin-top:6px;}
+.gr-root.gr-showcase .gr-genesis-bottom {grid-template-columns:minmax(0,1fr) minmax(0,1.16fr);gap:clamp(16px,1.7cqw,24px);padding:18px clamp(18px,2cqw,26px) 20px;}
+.gr-root.gr-showcase .gr-genesis-step {gap:4px;}
+.gr-root.gr-showcase .gr-genesis-step .gr-icon-box {width:29px;height:29px;margin-bottom:2px;}
+.gr-root.gr-showcase .gr-genesis-step p,.gr-root.gr-showcase .gr-ip-note p {line-height:1.52;}
+.gr-root.gr-showcase .gr-ip-note {gap:5px;padding-left:clamp(14px,1.7cqw,24px);}
+.gr-root.gr-showcase .gr-ip-note details {margin-top:1px;}
+.gr-root.gr-showcase .gr-roadmap-topics {gap:5px;margin:2px 0;}
+.gr-root.gr-showcase .gr-roadmap-topics span {padding:5px 7px;}
+.gr-root.gr-showcase .gr-roadmap-disclaimer {padding-top:6px;}
+@container genesis-card (min-width: 871px) {
+  .gr-root.gr-showcase .gr-genesis-layout {
+    grid-template-columns:minmax(180px, min(25cqw,310px)) minmax(0,1.17fr) minmax(260px,.93fr);
+    align-items:stretch;
+  }
+  .gr-root.gr-showcase .gr-genesis-art {align-self:center;}
+  .gr-root.gr-showcase .gr-genesis-copy {align-self:center;}
+  .gr-root.gr-showcase .gr-claim {justify-content:center;}
+}
+@container genesis-card (max-width: 870px) {
+  .gr-root.gr-showcase .gr-genesis-bottom {grid-template-columns:1fr;gap:16px;}
+  .gr-root.gr-showcase .gr-ip-note {padding:14px 0 0;border-left:0;}
+  .gr-root.gr-showcase .gr-claim {gap:10px 16px;}
+}
+@container genesis-card (max-width: 540px) {
+  .gr-root.gr-showcase .gr-genesis-layout {padding:16px;gap:15px;}
+  .gr-root.gr-showcase .gr-genesis-bottom {padding:16px;}
+  .gr-root.gr-showcase .gr-genesis-step .gr-icon-box {width:32px;height:32px;}
+  .gr-genesis-overview {gap:13px;}
+  .gr-supply-main {grid-template-columns:minmax(0,1fr);gap:7px;}
+  .gr-supply-meta {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
+}
+.gr-ip-note .gr-roadmap-title { margin:0; color:#f6e8d0; font-size:15px; line-height:1.35; letter-spacing:-.015em; }
 .gr-roadmap-topics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; margin:4px 0; }
 .gr-roadmap-topics span { display:flex; align-items:center; gap:6px; min-width:0; padding:7px 8px; border-radius:8px; background:#a6a8dc0b; border:1px solid #b3b9e31b; color:#d5d9ec; font-size:10.5px; line-height:1.4; }
 .gr-roadmap-topics svg { flex-shrink:0; color:#c6b5f3; }
@@ -747,30 +800,11 @@ export function GenesisRewardCard({ status: parentStatus, variant = "compact" }:
           <h3>Earn your reputation. Own your Genesis.</h3>
           <p>{variant === "compact"
             ? "Earn a numbered Genesis Keeper collectible through confirmed participation on Soneium."
-            : "Genesis Keeper is the original digital character of Agent Protocol. Earn a numbered, transferable digital collectible by participating in the Soneium ecosystem."}</p>
+            : "Genesis Keeper is Agent Protocol’s original digital character. Earn a numbered, transferable collectible through confirmed participation on Soneium."}</p>
           {variant === "showcase" && <p>Genesis Core represents our vision for original characters, AI agents and programmable intellectual property on-chain.</p>}
           <div className="gr-hero-tags">
             <span className="gr-chip gr-chip-gold">ERC-721 · AGIP</span>
             <span className="gr-chip">Transferable</span>
-          </div>
-          <div className="gr-supply" aria-label="Genesis collection supply">
-            <div className="gr-supply-kicker"><FiLayers size={13} aria-hidden="true"/> GENESIS COLLECTION</div>
-            <strong className="gr-supply-title">{verifiedSupply ? `Limited to ${verifiedSupply.cap.toLocaleString("en-US")}` : supply.isError ? "Supply verification unavailable" : supply.data ? "Supply cap pending" : "Verifying collection supply"}</strong>
-            <p className="gr-supply-tagline">Earned through reputation. Built for the ecosystem.</p>
-            <div className="gr-supply-rule"/>
-            <div className="gr-supply-meta">
-              <span>Collection supply</span>
-              <strong>{verifiedSupply ? `${verifiedSupply.minted.toLocaleString("en-US")} / ${verifiedSupply.cap.toLocaleString("en-US")}` : supply.data ? `${supply.data.minted.toLocaleString("en-US")} minted` : "—"}</strong>
-            </div>
-            {verifiedSupply && <div className="gr-supply-track" role="progressbar" aria-label="Collection minted" aria-valuemin={0} aria-valuemax={Number(verifiedSupply.cap)} aria-valuenow={Number(verifiedSupply.minted)}><span style={{width: `${Number(verifiedSupply.minted) / Number(verifiedSupply.cap) * 100}%`}}/></div>}
-            <div className="gr-supply-foot">
-              <span className="gr-supply-status" data-verified={supplyCurrent}>
-                {supplyCurrent ? <FiShield size={12}/> : <FiInfo size={12}/>}
-                {supplyCurrent ? "On-chain verified" : verifiedSupply ? "Last verified · refresh unavailable" : supply.isError ? "Unable to verify cap" : supply.data ? "Cap upgrade not active" : "Reading Soneium"}
-              </span>
-              <button type="button" className="gr-supply-refresh" aria-label="Refresh collection supply" title={supply.data ? `Read at block ${supply.data.blockNumber.toLocaleString("en-US")}` : "Refresh collection supply"} disabled={supply.isFetching} onClick={() => void supply.refetch()}><FiRefreshCw size={12} className={supply.isFetching ? "gr-spin" : ""}/></button>
-            </div>
-            {verifiedSupply && <div className="gr-supply-foot"><span>{verifiedSupply.communityRemaining.toLocaleString("en-US")} community claims remaining</span><span>Block {verifiedSupply.blockNumber.toLocaleString("en-US")}</span></div>}
           </div>
           <div className="gr-hero-links">
             <a className="gr-link" href={GENESIS_IP_OPENSEA} target="_blank" rel="noopener noreferrer">
@@ -850,28 +884,52 @@ export function GenesisRewardCard({ status: parentStatus, variant = "compact" }:
         </div>
       </div>
       <div className="gr-genesis-bottom">
-        <div className="gr-genesis-steps" aria-label="How Genesis works">
-          <div className="gr-genesis-step">
-            <span className="gr-icon-box"><FiLayers/></span>
-            <h3>Participate</h3>
-            <p>Complete eligible actions on Soneium.</p>
+        <div className="gr-genesis-overview">
+          <div className="gr-genesis-steps" aria-label="How Genesis works">
+            <div className="gr-genesis-step">
+              <span className="gr-icon-box"><FiLayers/></span>
+              <h3>Participate</h3>
+              <p>Complete eligible actions on Soneium.</p>
+            </div>
+            <div className="gr-genesis-step">
+              <span className="gr-icon-box"><FiAward/></span>
+              <h3>Earn {GENESIS_IP_THRESHOLD} points</h3>
+              <p>Only confirmed new-season reputation counts.</p>
+            </div>
+            <div className="gr-genesis-step">
+              <span className="gr-icon-box"><FiCheckCircle/></span>
+              <h3>Claim Genesis</h3>
+              <p>One community claim per wallet while mint is available.</p>
+            </div>
           </div>
-          <div className="gr-genesis-step">
-            <span className="gr-icon-box"><FiAward/></span>
-            <h3>Earn {GENESIS_IP_THRESHOLD} points</h3>
-            <p>Only confirmed new-season reputation counts.</p>
-          </div>
-          <div className="gr-genesis-step">
-            <span className="gr-icon-box"><FiCheckCircle/></span>
-            <h3>Claim Genesis</h3>
-            <p>One community claim per wallet while mint is available.</p>
+          <div className="gr-supply" aria-label="Genesis collection supply">
+            <div className="gr-supply-main">
+              <div className="gr-supply-identity">
+                <div className="gr-supply-kicker"><FiLayers size={13} aria-hidden="true"/> GENESIS COLLECTION</div>
+                <strong className="gr-supply-title">{verifiedSupply ? `Limited to ${verifiedSupply.cap.toLocaleString("en-US")}` : supply.isError ? "Supply verification unavailable" : supply.data ? "Supply cap pending" : "Verifying collection supply"}</strong>
+                <p className="gr-supply-tagline">Earned through reputation. Built for the ecosystem.</p>
+              </div>
+              <div className="gr-supply-meta">
+                <span>Collection supply</span>
+                <strong>{verifiedSupply ? `${verifiedSupply.minted.toLocaleString("en-US")} / ${verifiedSupply.cap.toLocaleString("en-US")}` : supply.data ? `${supply.data.minted.toLocaleString("en-US")} minted` : "—"}</strong>
+              </div>
+            </div>
+            {verifiedSupply && <div className="gr-supply-track" role="progressbar" aria-label="Collection minted" aria-valuemin={0} aria-valuemax={Number(verifiedSupply.cap)} aria-valuenow={Number(verifiedSupply.minted)}><span style={{width: `${Number(verifiedSupply.minted) / Number(verifiedSupply.cap) * 100}%`}}/></div>}
+            <div className="gr-supply-foot">
+              <span className="gr-supply-status" data-verified={supplyCurrent}>
+                {supplyCurrent ? <FiShield size={12}/> : <FiInfo size={12}/>}
+                {supplyCurrent ? "On-chain verified" : verifiedSupply ? "Last verified · refresh unavailable" : supply.isError ? "Unable to verify cap" : supply.data ? "Cap upgrade not active" : "Reading Soneium"}
+              </span>
+              <button type="button" className="gr-supply-refresh" aria-label="Refresh collection supply" title={supply.data ? `Read at block ${supply.data.blockNumber.toLocaleString("en-US")}` : "Refresh collection supply"} disabled={supply.isFetching} onClick={() => void supply.refetch()}><FiRefreshCw size={12} className={supply.isFetching ? "gr-spin" : ""}/></button>
+            </div>
+            {verifiedSupply && <div className="gr-supply-foot"><span>{verifiedSupply.communityRemaining.toLocaleString("en-US")} community claims remaining</span><span>Block {verifiedSupply.blockNumber.toLocaleString("en-US")}</span></div>}
           </div>
         </div>
         <div className="gr-ip-note">
           <h3>Tokenized IP &amp; licensing roadmap</h3>
           <h4 className="gr-roadmap-title">Beyond collectibles. Towards programmable IP.</h4>
-          <p>Genesis IP is the foundation of our vision for a new generation of digital intellectual property on Soneium — where original characters, autonomous AI agents and on-chain reputation converge.</p>
-          <p>Through the proposed ERC-8432 standard, we aim to explore programmable licensing, creator-controlled permissions and new ways for digital characters to participate across decentralized experiences.</p>
+          <p>Genesis IP is our foundation for a new generation of digital intellectual property on Soneium — bringing original characters, autonomous AI agents and on-chain reputation together.</p>
+          <p>Through the proposed ERC-8432 standard, we aim to explore programmable licensing, creator-controlled permissions and decentralized experiences for digital characters.</p>
           <div className="gr-roadmap-topics" aria-label="Areas of future exploration">
             <span><FiCpu size={13} aria-hidden="true"/>AI Agent Integration</span>
             <span><FiFileText size={13} aria-hidden="true"/>Programmable Licensing</span>

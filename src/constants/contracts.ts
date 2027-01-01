@@ -11,3 +11,9 @@ export const BADGE_CONTRACT = "0x8002f1e37caEe0D739C298D31D7E1090c22264B0";
 
 export const SONEIUM_CHAIN_ID = 1868;
 export const API_URL = "/api";
+
+// Existing Soneium mainnet UUPS proxy (not its implementation contract).
+export const GENESIS_IP_CONTRACT = "0x7e8b3fa72882dc5cb4d36a32fc4863e71c639e11" as const;
+export const GENESIS_IP_THRESHOLD = 50;
+export const GENESIS_IP_OPENSEA = "https://opensea.io/collection/agentip";
+export const GENESIS_API_URL = "/.netlify/functions/genesis";

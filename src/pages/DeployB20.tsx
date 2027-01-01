@@ -35,7 +35,7 @@ import {
 } from "@chakra-ui/react";
 import { ConnectButton } from "@rainbow-me/rainbowkit";
 import { useAccount, useSwitchChain, useReadContracts, useBalance, useWriteContract } from "wagmi";
-import { waitForTransactionReceipt, getAccount } from "@wagmi/core";
+import { waitForTransactionReceipt, getAccount } from "wagmi/actions";
 import { useState, useEffect } from "react";
 import { ChevronLeftIcon, CheckCircleIcon, ExternalLinkIcon, RepeatIcon, WarningIcon } from "@chakra-ui/icons";
 import { motion } from "framer-motion";

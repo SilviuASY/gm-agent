@@ -46,7 +46,7 @@ import {
   useBalance,
   useWriteContract,
 } from "wagmi";
-import { waitForTransactionReceipt, getAccount } from "@wagmi/core";
+import { waitForTransactionReceipt, getAccount } from "wagmi/actions";
 import { useState, useMemo, useEffect } from "react";
 import { ChevronLeftIcon, ChevronDownIcon, StarIcon, InfoIcon, ExternalLinkIcon, CheckCircleIcon, SearchIcon, CloseIcon } from "@chakra-ui/icons";
 import { motion } from "framer-motion";

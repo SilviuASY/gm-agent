@@ -5,7 +5,9 @@ import { createReputationReader, normalizeWallet, makeMintAuthorization, GENESIS
 let db, provider, reader, schema;
 function init() {
   db ||= createClient({url:process.env.TURSO_DB_URL,authToken:process.env.TURSO_DB_TOKEN});
-  provider ||= new JsonRpcProvider(process.env.SONEIUM_RPC_URL);
+  provider ||= new JsonRpcProvider(
+  process.env.GENESIS_RPC_URL || process.env.SONEIUM_RPC_URL
+);
   reader ||= createReputationReader(provider);
   schema ||= db.execute(`CREATE TABLE IF NOT EXISTS genesis_season_scores (
     season_start INTEGER NOT NULL, address TEXT NOT NULL, score INTEGER NOT NULL,

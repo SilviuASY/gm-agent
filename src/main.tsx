@@ -30,8 +30,8 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
             <BrowserRouter>
               <Routes>
                 <Route path="/" element={<App />} />
-                <Route path="/activity-reputation" element={<ActivityReputation />} />
-                <Route path="/activity-reputation/*" element={<ActivityReputation />} />
+                <Route path="/tokenized-ip" element={<ActivityReputation />} />
+                <Route path="/tokenized-ip/*" element={<ActivityReputation />} />
                 <Route path="/agent-reputation" element={<ActivityReputation />} />
                 <Route path="/gmorning/*" element={<GMPage />} />
                 <Route path="/gmorning" element={<GMPage />} />

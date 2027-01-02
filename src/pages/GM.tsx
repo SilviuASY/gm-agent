@@ -1,43 +1,19 @@
-// src/pages/GM.tsx
+// src/pages/GM.tsx — Agent Protocol / GMorning Refined Edition
 import {
-  Box,
-  Container,
-  Flex,
-  Heading,
-  Text,
-  VStack,
-  HStack,
-  Badge,
-  SimpleGrid,
-  Button,
-  useToast,
-  Image,
-  Spinner,
-  Tooltip,
-  Tabs,
-  TabList,
-  Tab,
-  TabPanels,
-  TabPanel,
   Modal,
   ModalOverlay,
   ModalContent,
   ModalBody,
   ModalCloseButton,
   useDisclosure,
-  Link,
-  Icon,
-  Input,
-  InputGroup,
-  InputLeftElement,
-  InputRightElement,
-  Skeleton,
-  Menu,
-  MenuButton,
-  MenuList,
-  MenuItem,
+  useToast,
+  Tabs,
+  TabList,
+  Tab,
+  TabPanels,
+  TabPanel,
 } from "@chakra-ui/react";
-import { ConnectButton } from "@rainbow-me/rainbowkit";
+import { ConnectButton, useConnectModal } from "@rainbow-me/rainbowkit";
 import {
   useAccount,
   useSwitchChain,
@@ -47,12 +23,40 @@ import {
   useWriteContract,
 } from "wagmi";
 import { waitForTransactionReceipt, getAccount } from "wagmi/actions";
-import { useState, useMemo, useEffect } from "react";
-import { ChevronLeftIcon, ChevronDownIcon, StarIcon, InfoIcon, ExternalLinkIcon, CheckCircleIcon, SearchIcon, CloseIcon } from "@chakra-ui/icons";
-import { motion } from "framer-motion";
+import { useState, useMemo, useEffect, useRef } from "react";
+import type { CSSProperties, ReactNode, MouseEvent } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import {
+  FiAlertCircle,
+  FiAlertTriangle,
+  FiArrowDown,
+  FiArrowLeft,
+  FiArrowRight,
+  FiArrowUpRight,
+  FiCalendar,
+  FiCheck,
+  FiCheckCircle,
+  FiChevronDown,
+  FiClock,
+  FiCode,
+  FiCreditCard,
+  FiGlobe,
+  FiHome,
+  FiInfo,
+  FiLayers,
+  FiLink,
+  FiRefreshCw,
+  FiRepeat,
+  FiSearch,
+  FiShield,
+  FiSun,
+  FiX,
+  FiZap,
+} from "react-icons/fi";
+import { FaXTwitter } from "react-icons/fa6";
+import { formatUnits } from "viem";
 import confetti from "canvas-confetti";
 import { useFixScroll } from "../hooks/useFixScroll";
-import { useNavigate, useSearchParams } from "react-router-dom";
 import { 
   soneiumChain,
   inkChain,
@@ -311,6 +315,11 @@ const chainMetadata: Record<number, { color: string; gradient: string; glowColor
     gradient: 'linear(135deg, #d4660b, #ce800c, #e29609)',
     glowColor: 'rgba(211, 117, 11, 0.35)',
   },
+  [arbitrumChain.id]: {
+    color: '#67aaf9',
+    gradient: 'linear(135deg, #1d5eaa, #3990ed, #86c3ff)',
+    glowColor: 'rgba(57,144,237,0.28)',
+  },
   [somniaChain.id]: {
     color: '#620aee',
     gradient: 'linear(135deg, #440ae4, #6a07db, #9d09e2)',
@@ -373,10 +382,9 @@ interface TxSuccess {
   chainId: number;
   type: 'gm' | 'deploy';
   isExempt: boolean;
+  status: 'pending' | 'confirmed' | 'unverified' | 'reverted';
 }
 type LoadingPhase = 'switching' | 'sending' | 'confirming';
-// ============= Motion =============
-const MotionBox = motion(Box);
 // ============= Small helpers =============
 // Creates/updates a <meta> tag in <head> — used for the Open Graph tags below.
 // Kept dependency-free (no react-helmet) so it works regardless of what's
@@ -390,24 +398,6 @@ const upsertMetaTag = (attr: 'name' | 'property', key: string, content: string) 
     document.head.appendChild(el);
   }
   el.setAttribute('content', content);
-};
-// ============= Static "growing" counters =============
-// These numbers are intentionally NOT read from chain state (see note above). They are
-// deterministic, seeded pseudo-metrics that tick up by a small amount once per calendar
-// day — same value for every visitor, zero RPC cost.
-const GROWTH_EPOCH = new Date('2026-01-01T00:00:00Z').getTime();
-const seededDailyIncrement = (day: number, seed: number, min: number, max: number) => {
-  const x = Math.sin((day + seed) * 12.9898) * 43758.5453;
-  const frac = x - Math.floor(x);
-  return min + Math.floor(frac * (max - min + 1));
-};
-const getGrowingStat = (baseValue: number, seed: number, min: number, max: number) => {
-  const daysElapsed = Math.max(0, Math.floor((Date.now() - GROWTH_EPOCH) / 86400000));
-  let total = baseValue;
-  for (let d = 0; d < daysElapsed; d++) {
-    total += seededDailyIncrement(d, seed, min, max);
-  }
-  return total;
 };
 // ============= Chain-switch reliability helpers =============
 // Root cause of the "current chain of the wallet does not match the target chain"
@@ -559,548 +549,383 @@ const computeCurrentStreak = (dates: string[]): number => {
   }
   return streak;
 };
-// ============= Styles =============
-const pageStyles = `
-  @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=Space+Mono:ital,wght@0,400;0,700;1,400&display=swap');
-  @keyframes floatCard {
-    0%, 100% { transform: translateY(0px); }
-    50%       { transform: translateY(-7px); }
+
+
+// ==========================================================================
+// Refined Edition — presentation components
+// ==========================================================================
+type GMChain = (typeof chains)[number];
+type NetworkFilter = 'all' | 'mainnet' | 'testnet';
+const getChainMeta = (chainId: number) =>
+  chainMetadata[chainId] || chainMetadata[SONEIUM_CHAIN_ID];
+
+const getNativeSymbol = (chainId: number) =>
+  chains.find((chain) => chain.id === chainId)?.nativeCurrency.symbol || 'ETH';
+
+const getNativeDecimals = (chainId: number) =>
+  chains.find((chain) => chain.id === chainId)?.nativeCurrency.decimals || 18;
+
+const formatNative = (value: bigint, chainId: number) =>
+  formatUnits(value, getNativeDecimals(chainId));
+
+function formatCompactNative(value: bigint, chainId: number, precision = 8) {
+  const full = formatNative(value, chainId);
+  const [whole, fraction = ''] = full.split('.');
+  if (fraction.length <= precision) return full;
+  const visible = fraction.slice(0, precision).replace(/0+$/, '');
+  if (whole === '0' && !visible && value > 0n) {
+    return '< 0.' + '0'.repeat(precision - 1) + '1';
   }
-  @keyframes shimmerBorder {
-    0%   { background-position: -200% 0; }
-    100% { background-position:  200% 0; }
-  }
-  @keyframes pulseGlow {
-    0%, 100% { opacity: 0.55; }
-    50%      { opacity: 1; }
-  }
-  @keyframes shimmerBtn {
-    0%   { background-position: -200% center; }
-    100% { background-position:  200% center; }
-  }
-  @keyframes gridMove {
-    0%   { background-position: 0 0; }
-    100% { background-position: 48px 48px; }
-  }
-  @keyframes orbFloat {
-    0%, 100% { transform: scale(1)   translateY(0px);   opacity: 0.45; }
-    50%      { transform: scale(1.1) translateY(-20px);  opacity: 0.7; }
-  }
-  @keyframes rotateRing {
-    from { transform: rotate(0deg); }
-    to   { transform: rotate(360deg); }
-  }
-  @keyframes scanline {
-    0%   { top: -8%; }
-    100% { top: 108%; }
-  }
-  @keyframes successPop {
-    0%   { transform: scale(0.75) translateY(16px); opacity: 0; }
-    65%  { transform: scale(1.04) translateY(-3px); opacity: 1; }
-    100% { transform: scale(1)    translateY(0px);  opacity: 1; }
-  }
-  @keyframes hashReveal {
-    from { opacity: 0; letter-spacing: 0.4em; }
-    to   { opacity: 1; letter-spacing: 0.07em; }
-  }
-  @keyframes countUp {
-    from { opacity: 0; transform: translateY(6px); }
-    to   { opacity: 1; transform: translateY(0); }
-  }
-  @keyframes testnetPulse {
-    0%, 100% { opacity: 0.8; transform: scale(1); }
-    50%      { opacity: 1; transform: scale(1.05); }
-  }
-  /* Keep the RainbowKit connect/account button text on a single line
-     (e.g. "0x0f3...56dD") instead of wrapping to two lines and inflating
-     the button's height. */
-  .wallet-connect-btn button,
-  .wallet-connect-btn button * {
-    white-space: nowrap !important;
-  }
-`;
-// ============= X (Twitter) icon =============
-const XIcon = (props: any) => (
-  <Icon viewBox="0 0 24 24" {...props}>
-    <path
-      fill="currentColor"
-      d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"
-    />
-  </Icon>
-);
-// ============= TX Success Modal =============
-const TxSuccessModal = ({
-  isOpen,
-  onClose,
-  tx,
+  return (visible ? whole + '.' + visible : whole) + '…';
+}
+
+function getAllRecordedDates(data: StreakData) {
+  return Array.from(new Set(Object.values(data).flat()));
+}
+
+function ChainLogo({
+  chain,
+  className = '',
 }: {
-  isOpen: boolean;
-  onClose: () => void;
-  tx: TxSuccess | null;
-}) => {
-  if (!tx) return null;
-  const meta = chainMetadata[tx.chainId] || chainMetadata[soneiumChain.id];
-  const explorerUrl = `${EXPLORER_URLS[tx.chainId] || '#'}${tx.hash}`;
-  const shortHash = `${tx.hash.slice(0, 10)}...${tx.hash.slice(-8)}`;
-  const isGM = tx.type === 'gm';
-  // Chain lookup so the modal icon can show the real network logo instead of the
-  // generic 🌅 / 🚀 emoji. Falls back to the emoji if the chain or its icon isn't
-  // available for any reason (e.g. a chain removed from the `chains` list later).
-  const chainInfo = chains.find((c) => c.id === tx.chainId);
+  chain?: GMChain;
+  className?: string;
+}) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [chain?.id]);
+  return chain && chain.iconUrl && !failed ? (
+    <img
+      className={className}
+      src={chain.iconUrl}
+      alt=""
+      loading="lazy"
+      decoding="async"
+      onError={() => setFailed(true)}
+    />
+  ) : (
+    <FiGlobe className={className} aria-hidden="true" />
+  );
+}
+
+// URL fragments are the source of truth for the selected action. Previously shared
+// action query parameters still work, but an explicit action fragment takes priority.
+function getGMTabIndex(hash: string, searchParams: URLSearchParams): number {
+  const action = hash.slice(1).toLowerCase();
+  if (action === 'gm') return 0;
+  if (action === 'deploy') return 1;
+  return searchParams.get('action')?.trim().toLowerCase() === 'deploy' ? 1 : 0;
+}
+
+function getGMTabLocation(pathname: string, search: string, index: number) {
+  const params = new URLSearchParams(search);
+  params.delete('action');
+  const query = params.toString();
+  return {
+    pathname,
+    search: query ? '?' + query : '',
+    hash: index === 1 ? '#deploy' : '#gm',
+  };
+}
+
+function resolveGMChainName(chainParam: string | null): string {
+  if (!chainParam) return '';
+  const normalized = chainParam.trim().toLowerCase().replace(/\s+/g, '');
+  return chains.find(
+    (chain) => chain.name.toLowerCase().replace(/\s+/g, '') === normalized ||
+      String(chain.id) === normalized
+  )?.name ?? '';
+}
+
+// The workspace shortcuts should not overwrite the action fragment.
+function scrollToGMWorkspace(event: MouseEvent<HTMLAnchorElement>) {
+  if (
+    event.button !== 0 || event.ctrlKey || event.metaKey ||
+    event.shiftKey || event.altKey || event.defaultPrevented
+  ) return;
+  const workspace = document.getElementById('gm-workspace');
+  if (!workspace) return;
+  event.preventDefault();
+  workspace.focus({ preventScroll: true });
+  workspace.scrollIntoView({
+    block: 'start',
+    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+  });
+}
+
+function RouteLink({
+  to,
+  navigate,
+  className,
+  current,
+  children,
+}: {
+  to: string;
+  navigate: (path: string) => void;
+  className?: string;
+  current?: boolean;
+  children: ReactNode;
+}) {
+  function onClick(event: MouseEvent<HTMLAnchorElement>) {
+    if (
+      event.button !== 0 ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.altKey
+    ) return;
+    event.preventDefault();
+    navigate(to);
+  }
   return (
-    <Modal isOpen={isOpen} onClose={onClose} isCentered size="sm">
-      <ModalOverlay bg="rgba(0,0,0,0.8)" backdropFilter="blur(14px)" />
-      <ModalContent bg="transparent" border="none" boxShadow="none" mx={4}>
-        <ModalCloseButton
-          color="gray.500" top={4} right={4} zIndex={10}
-          _hover={{ color: 'white', bg: 'rgba(255,255,255,0.08)' }}
-          borderRadius="full"
-        />
-        <ModalBody p={0}>
-          <Box
-            bg="rgba(4,4,14,0.98)"
-            border={`1px solid ${meta.color}45`}
-            borderRadius="2xl"
-            overflow="hidden"
-            position="relative"
-            style={{ animation: 'successPop 0.42s cubic-bezier(0.34,1.56,0.64,1) forwards' }}
-            boxShadow={`0 0 80px ${meta.glowColor}, 0 0 0 1px rgba(255,255,255,0.04) inset`}
-          >
-            {/* shimmer top bar */}
-            <Box h="2px" bgGradient={meta.gradient} backgroundSize="200% 100%" style={{ animation: 'shimmerBorder 2s infinite' }} />
-            {/* bg glow blob */}
-            <Box
-              position="absolute" top="-30px" left="50%" transform="translateX(-50%)"
-              w="280px" h="180px" borderRadius="full"
-              bg={`radial-gradient(circle, ${meta.color}18 0%, transparent 70%)`}
-              filter="blur(50px)" pointerEvents="none"
-            />
-            <VStack spacing={5} p={7} position="relative" zIndex={1}>
-              {/* rotating icon ring */}
-              <Box position="relative" w="84px" h="84px">
-                <Box position="absolute" inset={0} borderRadius="full" border={`1px solid ${meta.color}30`} style={{ animation: 'rotateRing 5s linear infinite' }} />
-                <Box position="absolute" inset="8px" borderRadius="full" border={`1px dashed ${meta.color}18`} style={{ animation: 'rotateRing 8s linear infinite reverse' }} />
-                <Flex position="absolute" inset="16px" borderRadius="full" bg={`${meta.color}12`} border={`1px solid ${meta.color}25`} align="center" justify="center" overflow="hidden">
-                  {chainInfo?.iconUrl ? (
-                    <Image
-                      src={chainInfo.iconUrl}
-                      alt={chainInfo.name}
-                      boxSize="34px"
-                      borderRadius="full"
-                      fallbackSrc={`data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='34' height='34'><text y='55%25' x='50%25' text-anchor='middle' dominant-baseline='middle' font-size='20'>${isGM ? '🌅' : '🚀'}</text></svg>`}
-                    />
-                  ) : (
-                    <Text fontSize="26px">{isGM ? '🌅' : '🚀'}</Text>
-                  )}
-                </Flex>
-              </Box>
-              {/* title */}
-              <VStack spacing={1.5}>
-                <HStack spacing={2}>
-                  <Icon as={CheckCircleIcon} color="#4ade80" boxSize={4} />
-                  <Heading
-                    fontSize="xl" fontWeight="800"
-                    bgGradient={meta.gradient} bgClip="text"
-                    fontFamily="'Space Grotesk', sans-serif" letterSpacing="-0.02em"
-                  >
-                    {isGM ? 'GM Sent!' : 'Deployed!'}
-                  </Heading>
-                </HStack>
-                <Text fontSize="sm" color="gray.400" textAlign="center" fontFamily="'Space Grotesk', sans-serif">
-                  {isGM
-                    ? `Your morning greeting landed on ${tx.chainName}`
-                    : `Contract is now live on ${tx.chainName}`}
-                </Text>
-                {tx.isExempt && (
-                  <Badge
-                    bgGradient="linear(135deg, #2dd4bf, #0d9488)" 
-                    color="white"
-                    fontSize="10px" px={3} py={1} borderRadius="full"
-                    fontFamily="'Space Mono', monospace"
-                  >
-                    ✨ Fee Exempt · SBT Holder
-                  </Badge>
-                )}
-              </VStack>
-              {/* divider */}
-              <Box w="full" h="1px" bg={`linear-gradient(90deg, transparent, ${meta.color}25, transparent)`} />
-              {/* tx hash */}
-              <VStack spacing={2} w="full" align="stretch">
-                <Text fontSize="9px" textTransform="uppercase" letterSpacing="0.2em" color="gray.600" fontFamily="'Space Mono', monospace">
-                  Transaction Hash
-                </Text>
-                <Box
-                  bg="rgba(255,255,255,0.025)" border="1px solid rgba(255,255,255,0.06)"
-                  borderRadius="lg" px={3} py={2.5}
-                >
-                  <Text
-                    fontSize="xs" fontFamily="'Space Mono', monospace" color={meta.color}
-                    style={{ animation: 'hashReveal 0.5s ease-out forwards' }}
-                    wordBreak="break-all"
-                  >
-                    {shortHash}
-                  </Text>
-                </Box>
-              </VStack>
-              {/* explorer CTA */}
-              <Link href={explorerUrl} isExternal w="full" _hover={{ textDecoration: 'none' }}>
-                <Button
-                  w="full" h="50px" bgGradient={meta.gradient} color="white"
-                  fontWeight="700" fontSize="sm" borderRadius="xl"
-                  rightIcon={<ExternalLinkIcon boxSize={3.5} />}
-                  _hover={{ opacity: 0.88, transform: 'translateY(-2px)', boxShadow: `0 10px 35px ${meta.glowColor}` }}
-                  _active={{ transform: 'scale(0.97)' }}
-                  transition="all 0.22s"
-                  fontFamily="'Space Grotesk', sans-serif"
-                  letterSpacing="0.01em"
-                >
-                  View on Explorer
-                </Button>
-              </Link>
-              <Button
-                variant="ghost" size="sm" color="gray.600" onClick={onClose}
-                _hover={{ color: 'white', bg: 'rgba(255,255,255,0.04)' }}
-                borderRadius="full" fontFamily="'Space Grotesk', sans-serif"
-              >
-                Close
-              </Button>
-            </VStack>
-          </Box>
-        </ModalBody>
-      </ModalContent>
-    </Modal>
-  );
-};
-// ============= Streak Tracker Modal =============
-// Opens on the current calendar month, defaulted to Soneium. A compact chain selector
-// lets the user switch to any other chain on the site; the grid always shows exactly
-// the real number of days in the current month (28–31), correctly aligned under their
-// actual weekday, with today's date visibly marked.
-const StreakTrackerModal = ({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) => {
-  const [streakData, setStreakData] = useState<StreakData>({});
-  const [selectedChainId, setSelectedChainId] = useState<number>(SONEIUM_CHAIN_ID);
-  useEffect(() => {
-    if (isOpen) {
-      setStreakData(loadStreakData());
-      setSelectedChainId(SONEIUM_CHAIN_ID);
-    }
-  }, [isOpen]);
-  const today = useMemo(() => new Date(), [isOpen]);
-  const todayDay = today.getDate();
-  const monthLabel = useMemo(
-    () => today.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }),
-    [today]
-  );
-  const monthGrid = useMemo(
-    () => getMonthGrid(today.getFullYear(), today.getMonth()),
-    [today]
-  );
-  const buildDateKeyForDay = (day: number) => toDateKey(new Date(today.getFullYear(), today.getMonth(), day));
-  const overallDates = useMemo(() => {
-    const set = new Set<string>();
-    Object.values(streakData).forEach((arr) => arr.forEach((d) => set.add(d)));
-    return Array.from(set);
-  }, [streakData]);
-  const overallStreak = useMemo(() => computeCurrentStreak(overallDates), [overallDates]);
-  const selectedChain = chains.find((c) => c.id === selectedChainId) || soneiumChain;
-  const selectedMeta = chainMetadata[selectedChainId] || chainMetadata[soneiumChain.id];
-  const selectedChainDates = streakData[String(selectedChainId)] || [];
-  const selectedChainSet = useMemo(() => new Set(selectedChainDates), [selectedChainDates]);
-  const selectedChainStreak = useMemo(() => computeCurrentStreak(selectedChainDates), [selectedChainDates]);
-  return (
-    <Modal isOpen={isOpen} onClose={onClose} isCentered size="lg" scrollBehavior="inside">
-      <ModalOverlay bg="rgba(0,0,0,0.8)" backdropFilter="blur(14px)" />
-      <ModalContent
-        bg="rgba(4,4,14,0.98)"
-        border="1px solid rgba(249,115,22,0.18)"
-        borderRadius="2xl"
-        mx={4}
-        maxH="86vh"
-        boxShadow="0 0 90px rgba(249,115,22,0.12)"
-      >
-        <ModalCloseButton color="gray.500" _hover={{ color: 'white', bg: 'rgba(255,255,255,0.08)' }} borderRadius="full" />
-        <ModalBody p={{ base: 5, md: 7 }}>
-          <VStack align="stretch" spacing={5}>
-            <VStack align="start" spacing={1}>
-              <HStack spacing={2}>
-                <Text fontSize="2xl">🔥</Text>
-                <Heading fontSize="xl" color="white" fontWeight="800" fontFamily="'Space Grotesk', sans-serif">
-                  Streak Tracker
-                </Heading>
-              </HStack>
-              <Text fontSize="xs" color="gray.500" fontFamily="'Space Grotesk', sans-serif">
-                Tracked locally on this device, based on your GM &amp; Deploy activity.
-              </Text>
-            </VStack>
-            {/* Overall combined streak */}
-            <Box bg="rgba(249,115,22,0.06)" border="1px solid rgba(249,115,22,0.2)" borderRadius="xl" p={4}>
-              <Flex justify="space-between" align="center">
-                <Text fontSize="sm" color="gray.300" fontFamily="'Space Grotesk', sans-serif">
-                  Overall current streak (any chain)
-                </Text>
-                <Text fontSize="lg" fontWeight="800" color="#f97316" fontFamily="'Space Mono', monospace">
-                  {overallStreak > 0 ? `🔥 ${overallStreak} day${overallStreak === 1 ? '' : 's'}` : 'No streak yet'}
-                </Text>
-              </Flex>
-            </Box>
-            {/* Chain selector + selected chain's streak */}
-            <Flex justify="space-between" align="center" wrap="wrap" gap={3}>
-              <Menu>
-                <MenuButton
-                  as={Button}
-                  variant="outline"
-                  size="sm"
-                  h="38px"
-                  borderRadius="lg"
-                  borderColor={`${selectedMeta.color}40`}
-                  bg="rgba(255,255,255,0.03)"
-                  color="white"
-                  rightIcon={<ChevronDownIcon />}
-                  _hover={{ bg: `${selectedMeta.color}14`, borderColor: `${selectedMeta.color}70` }}
-                  fontFamily="'Space Grotesk', sans-serif"
-                >
-                  <HStack spacing={2}>
-                    <Image
-                      src={selectedChain.iconUrl}
-                      alt={selectedChain.name}
-                      boxSize="16px"
-                      borderRadius="full"
-                      fallbackSrc="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'></svg>"
-                    />
-                    <Text fontSize="sm">{selectedChain.name}</Text>
-                  </HStack>
-                </MenuButton>
-                <MenuList
-                  bg="rgba(4,4,14,0.98)"
-                  borderColor="rgba(255,255,255,0.1)"
-                  maxH="280px"
-                  overflowY="auto"
-                  zIndex={20}
-                >
-                  {chains.map((chain) => (
-                    <MenuItem
-                      key={chain.id}
-                      onClick={() => setSelectedChainId(chain.id)}
-                      bg="transparent"
-                      _hover={{ bg: 'rgba(255,255,255,0.06)' }}
-                      _focus={{ bg: 'rgba(255,255,255,0.06)' }}
-                    >
-                      <HStack spacing={2}>
-                        <Image
-                          src={chain.iconUrl}
-                          alt={chain.name}
-                          boxSize="16px"
-                          borderRadius="full"
-                          fallbackSrc="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'></svg>"
-                        />
-                        <Text fontSize="sm" color="white" fontFamily="'Space Grotesk', sans-serif">
-                          {chain.name}
-                        </Text>
-                      </HStack>
-                    </MenuItem>
-                  ))}
-                </MenuList>
-              </Menu>
-              <Text
-                fontSize="sm" fontWeight="700" fontFamily="'Space Mono', monospace"
-                color={selectedChainStreak > 0 ? '#f97316' : 'gray.600'}
-              >
-                {selectedChainStreak > 0 ? `🔥 ${selectedChainStreak} day${selectedChainStreak === 1 ? '' : 's'}` : 'No streak yet'}
-              </Text>
-            </Flex>
-            {/* Calendar month grid for the selected chain */}
-            <Box bg="rgba(255,255,255,0.02)" border="1px solid rgba(255,255,255,0.05)" borderRadius="xl" p={4}>
-              <Flex justify="space-between" align="center" mb={3}>
-                <Text fontSize="sm" fontWeight="700" color="white" fontFamily="'Space Grotesk', sans-serif">
-                  {monthLabel}
-                </Text>
-                <Text fontSize="10px" color="gray.500" fontFamily="'Space Mono', monospace" textTransform="uppercase" letterSpacing="0.1em">
-                  Today · {todayDay}
-                </Text>
-              </Flex>
-              <SimpleGrid columns={7} spacing={1.5} mb={1.5}>
-                {WEEKDAY_LABELS.map((w) => (
-                  <Text
-                    key={w} textAlign="center" fontSize="9px" color="gray.600"
-                    fontFamily="'Space Mono', monospace" fontWeight="700" textTransform="uppercase"
-                  >
-                    {w}
-                  </Text>
-                ))}
-              </SimpleGrid>
-              <SimpleGrid columns={7} spacing={1.5}>
-                {monthGrid.map((day, i) => {
-                  if (day === null) return <Box key={`blank-${i}`} />;
-                  const dateKey = buildDateKeyForDay(day);
-                  const active = selectedChainSet.has(dateKey);
-                  const isToday = day === todayDay;
-                  const isFuture = day > todayDay;
-                  return (
-                    <Tooltip key={dateKey} label={dateKey} hasArrow fontSize="10px">
-                      <Flex
-                        direction="column"
-                        align="center"
-                        justify="center"
-                        aspectRatio="1"
-                        borderRadius="lg"
-                        bg={active ? `${selectedMeta.color}22` : 'rgba(255,255,255,0.02)'}
-                        border={
-                          isToday
-                            ? `2px solid ${selectedMeta.color}`
-                            : `1px solid ${active ? `${selectedMeta.color}50` : 'rgba(255,255,255,0.06)'}`
-                        }
-                        transition="all 0.15s"
-                        _hover={{ borderColor: `${selectedMeta.color}70` }}
-                      >
-                        <Text
-                          fontSize="11px"
-                          fontWeight={isToday ? '800' : '600'}
-                          color={isToday || active ? 'white' : 'gray.500'}
-                          fontFamily="'Space Mono', monospace"
-                          lineHeight="1"
-                        >
-                          {day}
-                        </Text>
-                        {!isFuture && (
-                          <Text fontSize={active ? '17px' : '17px'} lineHeight="1" mt="2px" opacity={active ? 1 : 0.45}>
-                            {active ? '🔥' : '💤'}
-                          </Text>
-                        )}
-                      </Flex>
-                    </Tooltip>
-                  );
-                })}
-              </SimpleGrid>
-            </Box>
-            {/* Legend */}
-            <HStack spacing={4} justify="center">
-              <HStack spacing={1.5}>
-                <Text fontSize="10px">🔥</Text>
-                <Text fontSize="10px" color="gray.500" fontFamily="'Space Grotesk', sans-serif">GM or Deploy done</Text>
-              </HStack>
-              <HStack spacing={1.5}>
-                <Box w="10px" h="10px" borderRadius="sm" border={`2px solid ${selectedMeta.color}`} />
-                <Text fontSize="10px" color="gray.500" fontFamily="'Space Grotesk', sans-serif">Today</Text>
-              </HStack>
-            </HStack>
-          </VStack>
-        </ModalBody>
-      </ModalContent>
-    </Modal>
-  );
-};
-// ============= Stat Card =============
-const StatCard = ({ stat, index }: { stat: any; index: number }) => (
-  <MotionBox
-    initial={{ opacity: 0, y: 24 }}
-    animate={{ opacity: 1, y: 0 }}
-    transition={{ duration: 0.5, delay: index * 0.08 }}
-    position="relative"
-    h="full"
-    _hover={{ transform: 'translateY(-5px)' }}
-    sx={{ transition: 'transform 0.3s cubic-bezier(0.175,0.885,0.32,1.275)' }}
-  >
-    <Box
-      bg="rgba(4,4,14,0.85)"
-      backdropFilter="blur(20px)"
-      borderRadius="2xl"
-      p={{ base: 3.5, md: 5 }}
-      border={`1px solid ${stat.color}20`}
-      overflow="hidden"
-      position="relative"
-      h="full"
-      _hover={{
-        borderColor: `${stat.color}55`,
-        boxShadow: `0 0 40px ${stat.glowColor}, inset 0 1px 0 rgba(255,255,255,0.04)`,
-      }}
-      transition="all 0.35s ease"
+    <a
+      href={to}
+      className={className}
+      onClick={onClick}
+      aria-current={current ? 'page' : undefined}
     >
-      {/* top accent line */}
-      <Box position="absolute" top={0} left={0} right={0} h="1px"
-        bg={`linear-gradient(90deg, transparent, ${stat.color}60, transparent)`} />
-      {/* corner glow */}
-      <Box position="absolute" top={0} right={0} w="80px" h="80px"
-        bg={`radial-gradient(circle at top right, ${stat.color}15, transparent 70%)`} />
-      <HStack spacing={3} align="center" position="relative" zIndex={1}>
-        <Flex
-          align="center" justify="center"
-          w={{ base: "40px", md: "52px" }} h={{ base: "40px", md: "52px" }}
-          bg={`${stat.color}10`} border={`1px solid ${stat.color}22`}
-          borderRadius="xl" flexShrink={0}
-          fontSize={{ base: "18px", md: "24px" }}
-          style={{ animation: 'floatCard 5s ease-in-out infinite' }}
-        >
-          {stat.icon}
-        </Flex>
-        <Box flex="1" minW="0">
-          <Text fontSize="9px" color="gray.500" textTransform="uppercase" letterSpacing="0.2em"
-            fontFamily="'Space Mono', monospace" fontWeight="700" mb={0.5}>
-            {stat.label}
-          </Text>
-          <Text fontSize={{ base: "lg", md: "xl" }} fontWeight="800" color="white"
-            fontFamily="'Space Mono', monospace" letterSpacing="-0.02em" lineHeight="1.1"
-            style={{ animation: 'countUp 0.6s ease-out forwards' }}>
-            {stat.value}
-          </Text>
-          <Text fontSize="9px" color="gray.400" mt={1} fontFamily="'Space Grotesk', sans-serif" fontWeight="500">
-            {stat.description}
-          </Text>
-        </Box>
-      </HStack>
-    </Box>
-  </MotionBox>
-);
-// ============= SBT Badge =============
-const SBTBadge = ({ hasSBT }: { hasSBT: boolean }) => {
-  if (!hasSBT) return null;
-  return (
-    <Tooltip label="Soneium Soulbound Token — fee exempt on all actions" hasArrow placement="top">
-      <Badge
-        bgGradient="linear(135deg, #2dd4bf, #0d9488)"
-        color="white" fontSize="12px" px={2.5} py={1}
-        borderRadius="full" display="inline-flex" alignItems="center" gap={1.5}
-        boxShadow="0 0 18px rgba(45,212,191,0.35)"
-        _hover={{ transform: 'scale(1.06)' }}
-        transition="all 0.2s"
-        style={{ animation: 'pulseGlow 3s ease-in-out infinite' }}
-        fontFamily="'Space Mono', monospace"
-        letterSpacing="0.05em"
-      >
-        <StarIcon boxSize={2.5} />
-        SBT
-      </Badge>
-    </Tooltip>
+      {children}
+    </a>
   );
-};
-// ============= Testnet Badge =============
-const TestnetBadge = () => {
+}
+
+function WalletControls() {
   return (
-    <Tooltip label="This is a testnet network — use for testing purposes" hasArrow placement="top">
-      <Badge
-        bg="rgba(7, 121, 228, 0.12)"
-        color="#0be4ec"
-        fontSize="12px"
-        px={3}
-        py={1.5}
-        borderRadius="full"
-        border="1px solid rgba(12, 129, 207, 0.2)"
-        display="inline-flex"
-        alignItems="center"
-        gap={1.5}
-        boxShadow="0 0 20px rgba(11, 119, 182, 0.12)"
-        _hover={{ transform: 'scale(1.08)' }}
-        transition="all 0.2s"
-        style={{ animation: 'testnetPulse 2.5s ease-in-out infinite' }}
-        fontFamily="'Space Mono', monospace"
-        letterSpacing="0.06em"
-      >
-        Testnet
-      </Badge>
-    </Tooltip>
+    <ConnectButton.Custom>
+      {({
+        account,
+        chain,
+        mounted,
+        openAccountModal,
+        openChainModal,
+        openConnectModal,
+      }) => {
+        if (!mounted) {
+          return <div className="gm-wallet-placeholder" aria-hidden="true" />;
+        }
+        if (!account || !chain) {
+          return (
+            <button
+              type="button"
+              className="gm-wallet-button gm-wallet-connect"
+              onClick={openConnectModal}
+              aria-label="Connect wallet"
+            >
+              <FiCreditCard />
+              <span className="gm-wallet-connect-full">Connect wallet</span>
+              <span className="gm-wallet-connect-short">Connect</span>
+              <FiArrowRight className="gm-wallet-chevron" />
+            </button>
+          );
+        }
+        return (
+          <>
+            <button
+              type="button"
+              className="gm-wallet-button gm-wallet-network"
+              onClick={openChainModal}
+              title={chain.name}
+              aria-label={chain.unsupported ? 'Switch network' : 'Change network: ' + chain.name}
+            >
+              {chain.unsupported ? <FiAlertTriangle /> : (
+                chain.iconUrl ? <img src={chain.iconUrl} alt="" /> : <FiGlobe />
+              )}
+              <span>{chain.unsupported ? 'Switch network' : chain.name}</span>
+              <FiChevronDown className="gm-wallet-chevron" />
+            </button>
+            <button
+              type="button"
+              className="gm-wallet-button gm-wallet-account"
+              onClick={openAccountModal}
+              aria-label={'Open wallet account: ' + account.displayName}
+            >
+              <FiCreditCard />
+              <span>{account.displayName}</span>
+              <FiChevronDown className="gm-wallet-chevron" />
+            </button>
+          </>
+        );
+      }}
+    </ConnectButton.Custom>
   );
-};
-// ============= Fee Display =============
-const FeeDisplay = ({
+}
+
+function PageHeader({ navigate }: { navigate: (path: string) => void }) {
+  return (
+    <header className="gm-header">
+      <div className="gm-shell gm-header-inner">
+        <div className="gm-header-identity">
+          <RouteLink to="/" navigate={navigate} className="gm-back">
+            <FiArrowLeft />
+            <span>Back</span>
+          </RouteLink>
+          <RouteLink to="/" navigate={navigate} className="gm-brand">
+            <img src="/agent.png" alt="" />
+            <div className="gm-brand-copy">
+              <strong>Agent <span>Protocol</span></strong>
+              <small>GM &amp; Deploy</small>
+            </div>
+          </RouteLink>
+        </div>
+
+        <nav className="gm-nav" aria-label="Primary navigation">
+          <RouteLink to="/" navigate={navigate} className="gm-nav-link">
+            <FiHome />
+            <span>Overview</span>
+          </RouteLink>
+          <RouteLink to="/gmorning" navigate={navigate} current className="gm-nav-link gm-nav-current">
+            <FiSun />
+            <span>GMorning</span>
+          </RouteLink>
+          <RouteLink to="/bridge" navigate={navigate} className="gm-nav-link">
+            <FiRepeat />
+            <span>Bridge</span>
+          </RouteLink>
+          <i className="gm-nav-divider" aria-hidden="true" />
+          <RouteLink to="/tokenized-ip" navigate={navigate} className="gm-nav-link gm-nav-ip">
+            <FiLayers />
+            <span>Tokenized IP</span>
+            <FiArrowUpRight className="gm-nav-arrow" />
+          </RouteLink>
+        </nav>
+
+        <div className="gm-wallet">
+          <WalletControls />
+        </div>
+      </div>
+    </header>
+  );
+}
+
+function StreakOverview({
+  data,
+  onOpen,
+}: {
+  data: StreakData;
+  onOpen: () => void;
+}) {
+  const allDates = useMemo(() => getAllRecordedDates(data), [data]);
+  const allDaySet = useMemo(() => new Set(allDates), [allDates]);
+  const streak = computeCurrentStreak(allDates);
+  const todayKey = getTodayKey();
+  const recentDates = Array.from({ length: 7 }, (_, index) => {
+    const day = new Date();
+    day.setDate(day.getDate() - (6 - index));
+    return {
+      key: toDateKey(day),
+      label: day.toLocaleDateString('en-US', { weekday: 'short' }),
+      date: day.getDate(),
+    };
+  });
+
+  return (
+    <aside className="gm-streak-preview" aria-label="Local activity streak">
+      <div className="gm-streak-top">
+        <FiCalendar className="gm-streak-heading-icon" />
+        <div>
+          <h2>Your activity streak</h2>
+          <p>Tracked locally on this device</p>
+        </div>
+        <button type="button" className="gm-streak-link" onClick={onOpen} aria-label="Open streak calendar">
+          <span>Calendar</span><FiArrowUpRight />
+        </button>
+      </div>
+      <div className="gm-streak-value">
+        <div>
+          <strong>{streak}</strong>
+          <span> {streak === 1 ? 'day' : 'days'}</span>
+        </div>
+        <span className={allDaySet.has(todayKey) ? 'gm-today gm-today-complete' : 'gm-today'}>
+          {allDaySet.has(todayKey) ? <FiCheckCircle /> : <FiClock />}
+          {allDaySet.has(todayKey) ? 'Today completed' : 'No activity today'}
+        </span>
+      </div>
+      <div className="gm-mini-calendar">
+        {recentDates.map((day) => {
+          const done = allDaySet.has(day.key);
+          const isToday = day.key === todayKey;
+          return (
+            <div
+              key={day.key}
+              className={'gm-mini-day' + (done ? ' gm-mini-done' : '') + (isToday ? ' gm-mini-today' : '')}
+              aria-label={day.key + (done ? ' activity recorded' : ' no recorded activity')}
+              aria-current={isToday ? 'date' : undefined}
+            >
+              <span>{day.label}</span>
+              <i>{done ? <FiCheck /> : day.date}</i>
+            </div>
+          );
+        })}
+      </div>
+    </aside>
+  );
+}
+
+function Hero({
+  count,
+  isConnected,
+  activeChain,
+  localStreak,
+  onStreak,
+}: {
+  count: number;
+  isConnected: boolean;
+  activeChain?: GMChain;
+  localStreak: StreakData;
+  onStreak: () => void;
+}) {
+  return (
+    <section className="gm-hero" aria-labelledby="gm-title">
+      <div className="gm-hero-content">
+        <div className="gm-eyebrow">
+          <FiGlobe className="gm-eyebrow-icon" />
+          <span>Multi-chain activity</span>
+          <span className="gm-eyebrow-line" />
+          <span className="gm-eyebrow-network">
+            {isConnected && activeChain ? (
+              <><ChainLogo chain={activeChain} /><span>{activeChain.name}</span></>
+            ) : (
+              <><FiLayers /><span>{count} networks</span></>
+            )}
+          </span>
+        </div>
+        <h1 id="gm-title">
+          Say GM. <span>Build on-chain.</span>
+        </h1>
+        <p>Record daily GM activity and deploy smart contracts on supported networks, directly from your wallet.</p>
+        <a href="#gm-workspace" onClick={scrollToGMWorkspace} className="gm-hero-link">
+          Explore networks <FiArrowDown />
+        </a>
+      </div>
+      <StreakOverview data={localStreak} onOpen={onStreak} />
+    </section>
+  );
+}
+
+function NetworkSummary({
+  total,
+  testnets,
+  connected,
+  onConnect,
+}: {
+  total: number;
+  testnets: number;
+  connected: boolean;
+  onConnect?: () => void;
+}) {
+  return (
+    <section className="gm-overview-line" aria-label="Supported networks">
+      <div className="gm-overview-counts">
+        <span className="gm-overview-total"><FiGlobe /><strong>{total}</strong> supported networks</span>
+        <span className="gm-overview-metric"><i className="gm-mainnet-dot" /><strong>{total - testnets}</strong> Mainnets</span>
+        <span className="gm-overview-metric"><i className="gm-testnet-dot" /><strong>{testnets}</strong> Testnets</span>
+      </div>
+      {!connected && (
+        <button type="button" className="gm-overview-connect" onClick={onConnect}><FiCreditCard /> Connect wallet <FiArrowRight /></button>
+      )}
+    </section>
+  );
+}
+
+function FeeDisplay({
   fee,
   isExempt,
   chainId,
@@ -1113,52 +938,40 @@ const FeeDisplay = ({
   chainId: number;
   isLoading?: boolean;
   hasError?: boolean;
-  onRetry?: () => void;
-}) => {
-  const formatted = (Number(fee) / 1e18).toFixed(6);
-  const symbol = chains.find(c => c.id === chainId)?.nativeCurrency?.symbol || 'ETH';
-  if (isLoading) {
+  onRetry: () => void;
+}) {
+  const symbol = getNativeSymbol(chainId);
+  if (isExempt) {
     return (
-      <Skeleton
-        height="16px" width="72px" mx="auto" borderRadius="md"
-        startColor="rgba(255,255,255,0.04)" endColor="rgba(255,255,255,0.14)"
-      />
+      <div className="gm-fee-value gm-fee-exempt">
+        {!isLoading && !hasError && fee > 0n && (
+          <del title={formatNative(fee, chainId) + ' ' + symbol}>
+            {formatCompactNative(fee, chainId)} {symbol}
+          </del>
+        )}
+        <strong><FiCheckCircle /> Free</strong>
+      </div>
     );
   }
   if (hasError) {
     return (
-      <Tooltip label="Couldn't load this value from the RPC" hasArrow>
-        <Button
-          variant="link" size="xs" color="#f87171" onClick={onRetry}
-          fontFamily="'Space Mono', monospace" fontWeight="700"
-        >
-          ⚠️ Retry
-        </Button>
-      </Tooltip>
+      <button type="button" className="gm-fee-retry" onClick={onRetry} title="Retry fee verification">
+        <FiRefreshCw /> Retry fee
+      </button>
     );
   }
-  
-  if (isExempt) {
-    return (
-      <Tooltip label="Free for SBT holders on Soneium" hasArrow>
-        <HStack spacing={1} justify="center">
-          <Text as="del" fontSize="xs" color="gray.700" fontFamily="'Space Mono', monospace">{formatted} {symbol}</Text>
-          <Badge colorScheme="teal" fontSize="9px" px={1.5} py={0.5} borderRadius="full" fontFamily="'Space Mono', monospace" bg="#2dd4bf" color="white">
-            FREE
-          </Badge>
-        </HStack>
-      </Tooltip>
-    );
+  if (isLoading) {
+    return <span className="gm-fee-loading" role="status" aria-label="Loading protocol fee" />;
   }
   return (
-    <Text fontSize="sm" fontWeight="700" fontFamily="'Space Mono', monospace" color="white">
-      {formatted}{' '}
-      <Text as="span" color="gray.600" fontSize="10px">{symbol}</Text>
-    </Text>
+    <div className="gm-fee-value" title={formatNative(fee, chainId) + ' ' + symbol}>
+      <strong>{formatCompactNative(fee, chainId)}</strong>
+      <span>{symbol}</span>
+    </div>
   );
-};
-// ============= Action Card =============
-const ActionCard = ({
+}
+
+function NetworkCard({
   chain,
   index,
   type,
@@ -1170,13 +983,15 @@ const ActionCard = ({
   fee,
   twitterUrl,
   hasSBT,
+  isCheckingSBT,
   isConnected,
+  isCurrentNetwork,
   isFeeLoading,
   hasFeeError,
   balance,
   isBalanceLoading,
 }: {
-  chain: any;
+  chain: GMChain;
   index: number;
   type: 'gm' | 'deploy';
   isLoading: boolean;
@@ -1187,574 +1002,561 @@ const ActionCard = ({
   fee: bigint;
   twitterUrl: string;
   hasSBT: boolean;
+  isCheckingSBT: boolean;
   isConnected: boolean;
+  isCurrentNetwork: boolean;
   isFeeLoading?: boolean;
   hasFeeError?: boolean;
   balance?: bigint;
   isBalanceLoading?: boolean;
-}) => {
-  const meta = chainMetadata[chain.id] || chainMetadata[soneiumChain.id];
+}) {
+  const meta = getChainMeta(chain.id);
   const isSoneium = chain.id === SONEIUM_CHAIN_ID;
   const isExempt = isSoneium && hasSBT;
   const isTestnet = isTestnetChain(chain.id);
   const isGM = type === 'gm';
-  const actionLabel = isGM ? `GM to ${chain.name}` : `Deploy to ${chain.name}`;
-  const toast = useToast();
+  const Symbol = isGM ? FiSun : FiCode;
+  const symbol = getNativeSymbol(chain.id);
+  const { openConnectModal } = useConnectModal();
   const navigate = useNavigate();
-  // Loading text reflects the actual phase of the transaction (switching network,
-  // waiting for wallet signature, or waiting for on-chain confirmation) instead of
-  // a single generic label.
-  const phaseLoadingLabel: Record<LoadingPhase, string> = {
-    switching: 'Switching network…',
-    sending: isGM ? 'Sending GM…' : 'Deploying…',
-    confirming: 'Confirming on-chain…',
-  };
-  const loadingLabel = loadingPhase ? phaseLoadingLabel[loadingPhase] : (isGM ? 'Sending GM…' : 'Deploying…');
-  // Balance check: only meaningful once both the fee and the balance have
-  // actually loaded, and never for fee-exempt (SBT) actions.
-  const feeToCompare = isExempt ? 0n : fee;
+  const toast = useToast();
+
   const hasInsufficientBalance =
     isConnected &&
     !isExempt &&
     !isFeeLoading &&
+    !hasFeeError &&
     !isBalanceLoading &&
     balance !== undefined &&
-    balance < feeToCompare;
-  
-  // Disable only the button, not the whole card
-  const isButtonDisabled = !isConnected || isLoading || isGlobalLoading || hasInsufficientBalance;
-  // Button label: when the wallet doesn't have enough funds, the button itself shows
-  // that message (and stays disabled) instead of a separate line of text under the
-  // button — keeps the card's height stable no matter which chain is short on funds.
-  const buttonLabel = hasInsufficientBalance
-    ? 'Insufficient balance'
-    : isExempt
-      ? `✨ ${actionLabel}`
-      : isGM
-        ? `🌅 ${actionLabel}`
-        : `🚀 ${actionLabel}`;
-  const handleShare = async () => {
-    const url = `${window.location.origin}${window.location.pathname}?chainId=${chain.id}`;
+    balance < fee;
+
+  const awaitingFee = !isExempt && !!(isFeeLoading || hasFeeError);
+  const checkingSBT = isSoneium && isCheckingSBT;
+  const disabled = isLoading || isGlobalLoading ||
+    (isConnected && (hasInsufficientBalance || awaitingFee || checkingSBT));
+
+  const phaseLabel: Record<LoadingPhase, string> = {
+    switching: 'Switching network…',
+    sending: 'Confirm in wallet…',
+    confirming: 'Confirming on-chain…',
+  };
+
+  let buttonLabel = isGM ? 'Send GM' : 'Deploy contract';
+  if (!isConnected) buttonLabel = 'Connect wallet';
+  else if (isLoading) buttonLabel = phaseLabel[loadingPhase || 'sending'];
+  else if (hasInsufficientBalance) buttonLabel = 'Insufficient balance';
+  else if (hasFeeError && !isExempt) buttonLabel = 'Fee unavailable';
+  else if (isFeeLoading && !isExempt) buttonLabel = 'Checking fee…';
+  else if (checkingSBT) buttonLabel = 'Checking benefits…';
+  else if (isGlobalLoading) buttonLabel = 'Transaction in progress';
+
+  async function handleShare() {
+    const url = new URL(window.location.pathname, window.location.origin);
+    url.searchParams.set('chainId', String(chain.id));
+    url.hash = type;
     try {
-      await navigator.clipboard.writeText(url);
+      await navigator.clipboard.writeText(url.toString());
       toast({
         title: 'Link copied',
         description: `Shareable link for ${chain.name} copied to clipboard.`,
-        status: 'success', duration: 3000, isClosable: true, position: 'top-right',
+        status: 'success',
+        duration: 3000,
+        isClosable: true,
+        position: 'top-right',
       });
     } catch {
-      toast({ title: 'Could not copy link', status: 'error', duration: 3000, isClosable: true, position: 'top-right' });
+      toast({
+        title: 'Could not copy link',
+        status: 'error',
+        duration: 3000,
+        isClosable: true,
+        position: 'top-right',
+      });
     }
-  };
+  }
+
   return (
-    <MotionBox
-      initial={{ opacity: 0, y: 40 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.55, delay: index * 0.07, ease: [0.22, 1, 0.36, 1] }}
-      whileHover={{ y: -7, transition: { duration: 0.2 } }}
-      position="relative" h="full"
+    <article
+      className={'gm-network-card' + (isCurrentNetwork ? ' gm-network-current' : '')}
+      data-chain-id={chain.id}
+      data-network-type={isTestnet ? 'testnet' : 'mainnet'}
+      data-action={type}
+      style={{
+        '--chain': meta.color,
+        '--chain-glow': meta.glowColor,
+        '--enter-delay': Math.min(index, 9) * 30 + 'ms',
+      } as CSSProperties}
     >
-      {/* outer ambient glow */}
-      <Box
-        position="absolute" inset="-2px" borderRadius="2xl"
-        bg={`radial-gradient(ellipse at 50% 0%, ${meta.color}15 0%, transparent 60%)`}
-        pointerEvents="none" transition="opacity 0.4s"
-      />
-      <Box
-        position="relative" bg="rgba(4,4,14,0.93)" backdropFilter="blur(28px)"
-        borderRadius="2xl" border="1px solid" borderColor={`${meta.color}20`}
-        overflow="hidden" h="full" minH="470px" display="flex" flexDirection="column"
-        _hover={{
-          borderColor: `${meta.color}60`,
-          boxShadow: `0 28px 80px ${meta.glowColor}, inset 0 1px 0 rgba(255,255,255,0.04)`,
-        }}
-        transition="all 0.38s cubic-bezier(0.175,0.885,0.32,1.275)"
-      >
-        {/* top shimmer bar */}
-        <Box
-          position="absolute" top={0} left={0} right={0} h="2px"
-          bgGradient={meta.gradient}
-          backgroundSize="200% 100%"
-          style={{ animation: 'shimmerBorder 3.5s infinite' }}
-        />
-        {/* scanline */}
-        <Box
-          position="absolute" left={0} right={0} h="50px" pointerEvents="none" zIndex={0}
-          bg={`linear-gradient(180deg, transparent 0%, ${meta.color}05 50%, transparent 100%)`}
-          style={{ animation: 'scanline 9s linear infinite' }}
-        />
-        {/* SBT Badge - top left */}
-        <Flex position="absolute" top={3} left={3} zIndex={3}>
-          {isSoneium && <SBTBadge hasSBT={hasSBT} />}
-        </Flex>
-        {/* Testnet Badge - top right */}
-        {isTestnet && (
-          <Flex position="absolute" top={3} right={3} zIndex={3}>
-            <TestnetBadge />
-          </Flex>
-        )}
-        <Box p={{ base: 5, md: 6 }} flex="1" display="flex" flexDirection="column" position="relative" zIndex={1}>
-          <VStack spacing={4} align="stretch" flex="1">
-            {/* chain icon with rotating rings */}
-            <Flex justify="center" pt={4} position="relative">
-              <Box
-                position="relative"
-                style={{ animation: `floatCard ${3.5 + index * 0.4}s ease-in-out infinite` }}
-              >
-                <Box position="absolute" inset="-12px" borderRadius="full"
-                  border={`1px solid ${meta.color}20`}
-                  style={{ animation: 'rotateRing 9s linear infinite' }} />
-                <Box position="absolute" inset="-20px" borderRadius="full"
-                  border={`1px dashed ${meta.color}10`}
-                  style={{ animation: 'rotateRing 14s linear infinite reverse' }} />
-                <Box position="absolute" inset="-4px" borderRadius="full"
-                  bg={`radial-gradient(circle, ${meta.color}22, transparent 70%)`}
-                  filter="blur(8px)" />
-                <Image
-                  src={chain.iconUrl}
-                  alt={chain.name}
-                  boxSize={{ base: "60px", md: "70px" }}
-                  borderRadius="full"
-                  bg={`${meta.color}08`}
-                  p={1.5}
-                  border={`2px solid ${meta.color}30`}
-                  position="relative" zIndex={1}
-                  fallbackSrc="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='70' height='70'><text y='52%' x='50%' text-anchor='middle' dominant-baseline='middle' font-size='34'>⛓️</text></svg>"
-                />
-              </Box>
-              {/* Bridge (mainnet/L2 cards) or Faucet (testnet cards) — absolutely positioned in the
-                  free space to the right of the icon, so it never touches the icon↔name spacing. */}
-              <Box position="absolute" right={{ base: "-6px", md: "-4px" }} top="105%" transform="translateY(-50%)">
-                <Tooltip
-                  label={isTestnet ? `Get free testnet funds for ${chain.name}` : 'Bridge assets on the Agent Protocol site'}
-                  hasArrow
-                  placement="top"
-                >
-                  {isTestnet ? (
-                    <Link
-                      href={FAUCET_LINKS[chain.id] || '#'}
-                      isExternal
-                      _hover={{ textDecoration: 'none' }}
-                    >
-                      <Badge
-                        bg="rgba(11,228,236,0.16)"
-                        color="#0be4ec"
-                        fontSize="10px" px={3} py={1.5} borderRadius="full"
-                        border="1px solid rgba(11,228,236,0.4)"
-                        fontFamily="'Space Mono', monospace" letterSpacing="0.06em" fontWeight="900"
-                        textTransform="none"
-                        cursor="pointer"
-                        boxShadow="0 0 14px rgba(11,228,236,0.18)"
-                        _hover={{
-                          bg: 'rgba(11,228,236,0.26)',
-                          borderColor: 'rgba(11,228,236,0.7)',
-                          transform: 'scale(1.06)',
-                        }}
-                        transition="all 0.2s"
-                      >
-                        Faucet
-                      </Badge>
-                    </Link>
-                  ) : (
-                    <Box onClick={() => navigate(BRIDGE_PATH)} display="inline-block" _hover={{ textDecoration: 'none' }}>
-                      <Badge
-                        bg="rgba(45,212,191,0.16)"
-                        color="#2dd4bf"
-                        fontSize="10px" px={3} py={1.5} borderRadius="full"
-                        border="1px solid rgba(45,212,191,0.4)"
-                        fontFamily="'Space Mono', monospace" letterSpacing="0.06em" fontWeight="900"
-                        textTransform="none"
-                        cursor="pointer"
-                        boxShadow="0 0 14px rgba(45,212,191,0.2)"
-                        _hover={{
-                          bg: 'rgba(45,212,191,0.28)',
-                          borderColor: 'rgba(45,212,191,0.7)',
-                          transform: 'scale(1.06)',
-                        }}
-                        transition="all 0.2s"
-                      >
-                        Bridge
-                      </Badge>
-                    </Box>
-                  )}
-                </Tooltip>
-              </Box>
-            </Flex>
-            {/* chain name + id */}
-            <VStack spacing={1.5} pt={1}>
-              <Heading
-                fontSize={{ base: "md", md: "lg" }} fontWeight="800"
-                bgGradient={meta.gradient}
-                bgClip="text" letterSpacing="-0.015em"
-                fontFamily="'Space Grotesk', sans-serif" textAlign="center"
-              >
-                {chain.name}
-              </Heading>
-              <Badge
-                fontSize="9px" px={2} py={0.5} borderRadius="full"
-                bg="rgba(255,255,255,0.04)" color="gray.600"
-                border="1px solid rgba(255,255,255,0.06)"
-                fontFamily="'Space Mono', monospace"
-              >
-                Chain {chain.id}
-              </Badge>
-            </VStack>
-            {/* separator */}
-            <Box h="1px" bg={`linear-gradient(90deg, transparent, ${meta.color}25, transparent)`} />
-            {/* stats */}
-            <SimpleGrid columns={2} spacing={3}>
-              <Box
-                bg="rgba(255,255,255,0.022)" border="1px solid rgba(255,255,255,0.05)"
-                borderRadius="xl" p={3} textAlign="center"
-                _hover={{ bg: `${meta.color}08`, borderColor: `${meta.color}18` }}
-                transition="all 0.2s"
-              >
-                <Text fontSize="9px" color="gray.600" fontWeight="700" textTransform="uppercase"
-                  letterSpacing="0.15em" fontFamily="'Space Mono', monospace" mb={1.5}>Fee</Text>
-                <MotionBox
-                  key={isFeeLoading ? 'fee-loading' : 'fee-loaded'}
-                  initial={isFeeLoading ? false : { opacity: 0, y: 5 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.3, delay: isFeeLoading ? 0 : index * 0.05, ease: 'easeOut' }}
-                >
-                  <FeeDisplay
-                    fee={fee} isExempt={isExempt} chainId={chain.id}
-                    isLoading={isFeeLoading} hasError={hasFeeError} onRetry={onRetry}
-                  />
-                </MotionBox>
-              </Box>
-              {/* Twitter / X follow — static, doesn't touch the RPC at all */}
-              <Link href={twitterUrl} isExternal _hover={{ textDecoration: 'none' }}>
-                <Box
-                  bg="rgba(255,255,255,0.022)" border="1px solid rgba(255,255,255,0.05)"
-                  borderRadius="xl" p={3} textAlign="center" h="full"
-                  _hover={{ bg: `${meta.color}08`, borderColor: `${meta.color}18` }}
-                  transition="all 0.2s"
-                >
-                  <Text fontSize="9px" color="gray.600" fontWeight="700" textTransform="uppercase"
-                    letterSpacing="0.15em" fontFamily="'Space Mono', monospace" mb={1.5}>
-                    Community
-                  </Text>
-                  <HStack justify="center" spacing={1.5}>
-                    <XIcon boxSize="12px" color="white" />
-                    <Text fontSize="sm" fontWeight="700" color="white" fontFamily="'Space Grotesk', sans-serif">
-                      Follow
-                    </Text>
-                  </HStack>
-                </Box>
-              </Link>
-            </SimpleGrid>
-            {/* professional share row (moved here from the header area) */}
-            <Tooltip label={`Copy a direct link to ${chain.name} you can share`} hasArrow placement="top">
-              <Button
-                w="full" h="42px" variant="outline"
-                borderColor={`${meta.color}30`}
-                bg="rgba(255,255,255,0.018)"
-                color={meta.color}
-                fontWeight="700" fontSize="xs" borderRadius="xl"
-                letterSpacing="0.06em" textTransform="uppercase"
-                leftIcon={<Text as="span" fontSize="13px" lineHeight={1}>🔗</Text>}
-                onClick={handleShare}
-                _hover={{
-                  bg: `${meta.color}12`,
-                  borderColor: `${meta.color}60`,
-                  transform: 'translateY(-1px)',
-                  boxShadow: `0 8px 24px ${meta.glowColor}`,
-                }}
-                _active={{ transform: 'scale(0.98)' }}
-                transition="all 0.22s"
-                fontFamily="'Space Grotesk', sans-serif"
-              >
-                Share this chain
-              </Button>
-            </Tooltip>
-            <Button
-              w="full" h="52px" fontWeight="700" fontSize="sm" color="white" borderRadius="xl"
-              bgGradient={meta.gradient}
-              backgroundSize="200% auto"
-              _hover={{
-                transform: 'translateY(-2px)',
-                boxShadow: `0 14px 45px ${meta.glowColor}`,
-                backgroundPosition: 'right center',
-              }}
-              _active={{ transform: 'scale(0.97)' }}
-              onClick={onAction}
-              isLoading={isLoading}
-              loadingText={loadingLabel}
-              spinner={<Spinner size="sm" />}
-              isDisabled={isButtonDisabled}
-              position="relative" overflow="hidden"
-              fontFamily="'Space Grotesk', sans-serif"
-              letterSpacing="0.01em"
-              transition="all 0.28s ease"
-              _before={{
-                content: '""',
-                position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
-                background: 'linear-gradient(90deg, transparent, rgba(255,255,255,0.14), transparent)',
-                backgroundSize: '200% 100%',
-                animation: 'shimmerBtn 2.5s infinite',
-                pointerEvents: 'none',
-                opacity: isButtonDisabled ? 0 : 1,
-              }}
-              opacity={isButtonDisabled && !isLoading ? 0.6 : 1}
-            >
-              {buttonLabel}
-            </Button>
-            {!isConnected && (
-              <Text fontSize="10px" color="gray.700" textAlign="center" fontFamily="'Space Grotesk', sans-serif">
-                Connect wallet to continue
-              </Text>
-            )}
-            {isGlobalLoading && !isLoading && (
-              <Text fontSize="10px" color="gray.500" textAlign="center" fontFamily="'Space Grotesk', sans-serif">
-                Another transaction in progress...
-              </Text>
-            )}
-          </VStack>
-        </Box>
-      </Box>
-    </MotionBox>
-  );
-};
-// ============= Info Section =============
-const InfoSection = ({ }: { isGM: boolean }) => (
-  <MotionBox
-    initial={{ opacity: 0, y: 20 }}
-    animate={{ opacity: 1, y: 0 }}
-    transition={{ duration: 0.5, delay: 0.15 }}
-    mt={10}
-  >
-    <Box
-      bg="rgba(4,4,14,0.8)" backdropFilter="blur(20px)"
-      borderRadius="2xl" border="1px solid rgba(139,92,246,0.1)"
-      p={{ base: 5, md: 7 }} overflow="hidden" position="relative"
-    >
-      {/* top gradient bar */}
-      <Box position="absolute" top={0} left={0} right={0} h="2px"
-        bgGradient="linear(90deg, #0d9488, #2dd4bf, #c026d3, #f72585, #2563eb)"
-        backgroundSize="300% 100%" style={{ animation: 'shimmerBorder 4s infinite' }}
-      />
-      {/* bg glow blobs */}
-      <Box position="absolute" top={0} right={0} w="250px" h="250px"
-        bg="radial-gradient(circle at top right, rgba(45,212,191,0.06), transparent 65%)" pointerEvents="none" />
-      <Box position="absolute" bottom={0} left={0} w="200px" h="200px"
-        bg="radial-gradient(circle at bottom left, rgba(192,38,211,0.06), transparent 65%)" pointerEvents="none" />
-      <VStack spacing={5} align="stretch" position="relative" zIndex={1}>
-        {/* section header */}
-        <HStack spacing={3}>
-          <Flex w="34px" h="34px" align="center" justify="center"
-            bg="rgba(45,212,191,0.1)" border="1px solid rgba(45,212,191,0.2)" borderRadius="lg">
-            <InfoIcon color="#2dd4bf" boxSize={4} />
-          </Flex>
-          <Box>
-            <Heading size="sm" color="white" fontWeight="700" fontFamily="'Space Grotesk', sans-serif">
-              What is GM &amp; Deploy?
-            </Heading>
-            <Text fontSize="xs" color="gray.500" fontFamily="'Space Grotesk', sans-serif">
-              Agent GM Protocol · {chains.length} Networks
-            </Text>
-          </Box>
-        </HStack>
-        <Text fontSize="sm" color="gray.400" lineHeight="1.8" fontFamily="'Space Grotesk', sans-serif">
-          Interact with the{' '}
-          <Text as="span" color="#2dd4bf" fontWeight="600">Agent GM Protocol</Text>{' '}
-          across{' '}
-          <Text as="span" color="#2dd4bf" fontWeight="600">{chains.length} blockchain networks</Text>.
-          {' '}Build your on-chain reputation with daily GM messages, or deploy smart contracts
-          with one click — no configuration required.
-        </Text>
-        <SimpleGrid columns={{ base: 1, md: 2 }} spacing={4}>
-          <Box
-            p={4} bg="rgba(45,212,191,0.04)" borderRadius="xl"
-            border="1px solid rgba(45,212,191,0.1)"
-            _hover={{ bg: 'rgba(45,212,191,0.08)', borderColor: 'rgba(45,212,191,0.2)' }}
-            transition="all 0.22s"
-          >
-            <HStack spacing={3} align="start">
-              <Text fontSize="xl" mt={0.5} flexShrink={0}>🌅</Text>
-              <Box>
-                <Text fontWeight="700" color="#2dd4bf" fontSize="sm" mb={1} fontFamily="'Space Grotesk', sans-serif">
-                  Say GM
-                </Text>
-                <Text fontSize="xs" color="gray.400" lineHeight="1.7" fontFamily="'Space Grotesk', sans-serif">
-                  Send a daily on-chain greeting across any network. Each GM mints an ERC-8004 token and
-                  contributes to your activity streak.
-                </Text>
-              </Box>
-            </HStack>
-          </Box>
-          <Box
-            p={4} bg="rgba(192,38,211,0.04)" borderRadius="xl"
-            border="1px solid rgba(192,38,211,0.1)"
-            _hover={{ bg: 'rgba(192,38,211,0.08)', borderColor: 'rgba(192,38,211,0.2)' }}
-            transition="all 0.22s"
-          >
-            <HStack spacing={3} align="start">
-              <Text fontSize="xl" mt={0.5} flexShrink={0}>🚀</Text>
-              <Box>
-                <Text fontWeight="700" color="#e879f9" fontSize="sm" mb={1} fontFamily="'Space Grotesk', sans-serif">
-                  Deploy Contract
-                </Text>
-                <Text fontSize="xs" color="gray.400" lineHeight="1.7" fontFamily="'Space Grotesk', sans-serif">
-                  Deploy a smart contract on any supported chain in seconds. Ideal for testing,
-                  prototyping, or launching your next dApp.
-                </Text>
-              </Box>
-            </HStack>
-          </Box>
-        </SimpleGrid>
-        {/* feature pills */}
-        <Box h="1px" bg="linear-gradient(90deg, transparent, rgba(139,92,246,0.18), transparent)" />
-        <HStack spacing={3} wrap="wrap">
-          {[
-            { dot: '#4ade80', text: 'Real on-chain txs' },
-            { dot: '#a78bfa', text: 'ERC-8004 compatible' },
-            { dot: '#2dd4bf', text: 'SBT fee exempt on Soneium' },
-            { dot: '#38bdf8', text: 'Daily GM streaks' },
-          ].map(({ dot, text }) => (
-            <HStack key={text} spacing={1.5}>
-              <Box w="5px" h="5px" borderRadius="full" bg={dot} flexShrink={0} />
-              <Text fontSize="xs" color="gray.400" fontFamily="'Space Grotesk', sans-serif">{text}</Text>
-            </HStack>
-          ))}
-        </HStack>
-      </VStack>
-    </Box>
-  </MotionBox>
-);
-// ============= Empty State (search) =============
-const NoChainsFound = ({ query }: { query: string }) => (
-  <Box
-    textAlign="center"
-    py={16}
-    bg="rgba(4,4,14,0.5)"
-    borderRadius="2xl"
-    border="1px solid rgba(255,255,255,0.05)"
-  >
-    <Text fontSize="xl" color="gray.500" fontFamily="'Space Grotesk', sans-serif">
-      No chains found matching "{query}"
-    </Text>
-    <Text fontSize="sm" color="gray.600" mt={2} fontFamily="'Space Grotesk', sans-serif">
-      Try searching by chain name
-    </Text>
-  </Box>
-);
-// ============= Footer =============
-const Footer = () => {
-  const chainsCount = chains.length;
-  
-  return (
-    <Box pt={10} pb={6} position="relative">
-      {/* separator */}
-      <Box h="1px" mb={8} bg="linear-gradient(90deg, transparent, rgba(45,212,191,0.2), rgba(192,38,211,0.2), transparent)" />
-      <VStack spacing={5}>
-        {/* chain pills row */}
-        <HStack spacing={2} justify="center" flexWrap="wrap">
-          {chains.map((chain) => {
-            const color = chainMetadata[chain.id]?.color || '#6b7280';
-            return (
-              <Box
-                key={chain.id}
-                px={3} py={1} borderRadius="full"
-                bg={`${color}10`} border={`1px solid ${color}25`}
-                _hover={{ bg: `${color}18`, borderColor: `${color}45`, transform: 'translateY(-1px)' }}
-                transition="all 0.2s"
-              >
-                <Text fontSize="10px" fontWeight="700" color={color} fontFamily="'Space Mono', monospace" letterSpacing="0.08em">
-                  {chain.name}
-                </Text>
-              </Box>
-            );
-          })}
-        </HStack>
-        {/* stat row */}
-        <HStack
-          spacing={0} justify="center" flexWrap="wrap"
-          bg="rgba(255,255,255,0.02)" border="1px solid rgba(255,255,255,0.04)"
-          borderRadius="2xl" px={6} py={3} gap={0}
+      <div className="gm-card-header">
+        <span className="gm-chain-emblem">
+          <ChainLogo chain={chain} />
+        </span>
+        <div className="gm-card-name">
+          <h3 title={chain.name}>{chain.name}</h3>
+          <span>Chain ID {chain.id}</span>
+        </div>
+        <button
+          type="button"
+          className="gm-icon-button gm-share"
+          title={'Copy link to ' + chain.name}
+          aria-label={'Copy link to ' + chain.name}
+          onClick={() => void handleShare()}
         >
-          {[
-            { label: 'Networks', value: chainsCount.toString() },
-            { label: 'Protocol', value: 'ERC-8004' },
-            { label: 'Fee', value: 'Per Chain' },
-            { label: 'Status', value: 'Live ✓' },
-          ].map(({ label, value }, i, arr) => (
-            <HStack key={label} spacing={0}>
-              <VStack spacing={0} px={{ base: 4, md: 6 }} py={1}>
-                <Text fontSize="9px" color="gray.600" textTransform="uppercase" letterSpacing="0.18em"
-                  fontFamily="'Space Mono', monospace">{label}</Text>
-                <Text fontSize="xs" fontWeight="700" color="gray.400" fontFamily="'Space Mono', monospace">
-                  {value}
-                </Text>
-              </VStack>
-              {i < arr.length - 1 && (
-                <Box w="1px" h="28px" bg="rgba(255,255,255,0.06)" flexShrink={0} />
-              )}
-            </HStack>
-          ))}
-        </HStack>
-        {/* bottom line */}
-        <VStack spacing={1}>
-          <Text fontSize="9px" color="gray.500" fontFamily="'Space Mono', monospace" letterSpacing="0.12em" textAlign="center">
-            © 2026 · Agent GM Protocol · All rights reserved
-          </Text>
-          <Text fontSize="9px" color="gray.600" fontFamily="'Space Mono', monospace" letterSpacing="0.08em">
-            Built on Soneium · Powered by SilviuASY
-          </Text>
-        </VStack>
-      </VStack>
-    </Box>
+          <FiLink />
+        </button>
+      </div>
+
+      <div className="gm-card-statuses">
+        <span className={'gm-network-badge' + (isTestnet ? ' gm-testnet' : '')}>
+          <i />
+          {isTestnet ? 'Testnet' : 'Mainnet'}
+        </span>
+        {isCurrentNetwork && (
+          <span className="gm-current-badge"><FiCheck /> Connected</span>
+        )}
+        {isExempt && (
+          <span className="gm-exempt-badge" title="Soneium SBT protocol fee exemption"><FiShield /> SBT</span>
+        )}
+      </div>
+
+      <div className="gm-card-finance">
+        <div className="gm-finance-row">
+          <span>Protocol fee</span>
+          <FeeDisplay
+            fee={fee}
+            chainId={chain.id}
+            isExempt={isExempt}
+            isLoading={isFeeLoading}
+            hasError={hasFeeError}
+            onRetry={onRetry}
+          />
+        </div>
+        <div className="gm-finance-row gm-balance-row">
+          <span>Wallet balance</span>
+          {!isConnected ? (
+            <span className="gm-balance-muted">—</span>
+          ) : isBalanceLoading ? (
+            <span className="gm-fee-loading gm-balance-loading" role="status" aria-label="Loading balance" />
+          ) : balance === undefined ? (
+            <span className="gm-balance-muted">Unavailable</span>
+          ) : (
+            <strong
+              className={hasInsufficientBalance ? 'gm-balance-warning' : ''}
+              title={formatNative(balance, chain.id) + ' ' + symbol}
+            >
+              {formatCompactNative(balance, chain.id, 6)} <small>{symbol}</small>
+            </strong>
+          )}
+        </div>
+      </div>
+
+      <div className="gm-card-actions">
+        <button
+          type="button"
+          className="gm-action-button"
+          data-state={!isConnected ? 'connect' : isLoading ? 'pending' : disabled ? 'disabled' : 'ready'}
+          disabled={disabled}
+          aria-busy={isLoading}
+          aria-label={buttonLabel + ' · ' + chain.name}
+          onClick={() => {
+            if (!isConnected) {
+              openConnectModal?.();
+              return;
+            }
+            onAction();
+          }}
+        >
+          {isLoading ? <FiRefreshCw className="gm-spin" /> : <Symbol />}
+          <span>{buttonLabel}</span>
+          {!isLoading && <FiArrowRight className="gm-action-arrow" />}
+        </button>
+
+        <div className="gm-card-utilities">
+          {isTestnet ? (
+            <a href={FAUCET_LINKS[chain.id]} target="_blank" rel="noopener noreferrer" className="gm-utility" title={'Faucet for ' + chain.name}>
+              <FiZap /><span>Faucet</span><FiArrowUpRight />
+            </a>
+          ) : (
+            <RouteLink to={BRIDGE_PATH} navigate={navigate} className="gm-utility">
+              <FiRepeat /><span>Bridge</span><FiArrowUpRight />
+            </RouteLink>
+          )}
+          <a href={twitterUrl} target="_blank" rel="noopener noreferrer" className="gm-utility" title={'Follow ' + chain.name + ' on X'}>
+            <FaXTwitter /><span>Community</span><FiArrowUpRight />
+          </a>
+        </div>
+      </div>
+    </article>
   );
-};
-// ============= Main Page =============
+}
+
+function NetworkToolbar({
+  query,
+  onSearch,
+  onClear,
+  filter,
+  onFilter,
+  shown,
+  total,
+  busy,
+}: {
+  query: string;
+  onSearch: (value: string) => void;
+  onClear: () => void;
+  filter: NetworkFilter;
+  onFilter: (filter: NetworkFilter) => void;
+  shown: number;
+  total: number;
+  busy: boolean;
+}) {
+  const filters: { value: NetworkFilter; label: string }[] = [
+    { value: 'all', label: 'All networks' },
+    { value: 'mainnet', label: 'Mainnet' },
+    { value: 'testnet', label: 'Testnet' },
+  ];
+  return (
+    <div className="gm-toolbar">
+      <div className="gm-toolbar-heading">
+        <h2>Choose a network</h2>
+        <span role="status" aria-live="polite">
+          {shown} of {total} networks
+          {busy && <span className="gm-toolbar-pending"><FiRefreshCw className="gm-spin" /> Transaction in progress</span>}
+        </span>
+      </div>
+
+      <div className="gm-toolbar-controls">
+        <div className="gm-filter" role="group" aria-label="Network type">
+          {filters.map((item) => (
+            <button
+              key={item.value}
+              type="button"
+              aria-pressed={filter === item.value}
+              onClick={() => onFilter(item.value)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <div className="gm-search">
+          <FiSearch />
+          <input
+            type="search"
+            placeholder="Search network or chain ID…"
+            aria-label="Search network or chain ID"
+            value={query}
+            onChange={(event) => onSearch(event.target.value)}
+          />
+          {query && (
+            <button type="button" onClick={onClear} aria-label="Clear search">
+              <FiX />
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function EmptyNetworks({ query, onReset }: { query: string; onReset: () => void }) {
+  return (
+    <div className="gm-empty">
+      <span className="gm-empty-icon"><FiSearch /></span>
+      <h3>No matching networks</h3>
+      <p>{query ? `No network matches “${query}”.` : 'No networks match your filters.'}</p>
+      <button type="button" className="gm-quiet-button" onClick={onReset}>
+        <FiRefreshCw /> Reset filters
+      </button>
+    </div>
+  );
+}
+
+function SBTIndicator() {
+  return (
+    <span className="gm-sbt-inline">
+      <FiShield />
+      <strong>Soneium SBT</strong>
+      <span className="gm-sbt-separator" aria-hidden="true">·</span>
+      <span>Protocol fee exempt <span className="gm-sbt-gas">(gas applies)</span></span>
+    </span>
+  );
+}
+
+function InfoSection() {
+  return (
+    <section className="gm-guide" aria-labelledby="gm-guide-title">
+      <h2 id="gm-guide-title">About GM &amp; Deploy</h2>
+      <div className="gm-guide-grid">
+        <article className="gm-guide-item gm-guide-gm">
+          <FiSun className="gm-guide-item-icon" />
+          <div>
+            <h3>Say GM</h3>
+            <p>Send an on-chain greeting. Confirmed transactions contribute to your local activity streak.</p>
+          </div>
+        </article>
+        <article className="gm-guide-item gm-guide-deploy">
+          <FiCode className="gm-guide-item-icon" />
+          <div>
+            <h3>Deploy a contract</h3>
+            <p>Submit a deployment through the selected network's deployment contract, without manual configuration.</p>
+          </div>
+        </article>
+        <article className="gm-guide-item gm-guide-wallet">
+          <FiShield className="gm-guide-item-icon" />
+          <div>
+            <h3>Soneium SBT benefits</h3>
+            <p>SBT holders are exempt from the GM and Deploy protocol fees on Soneium. Network gas still applies.</p>
+          </div>
+        </article>
+      </div>
+    </section>
+  );
+}
+
+function Footer({ navigate }: { navigate: (path: string) => void }) {
+  return (
+    <footer className="gm-footer">
+      <RouteLink to="/" navigate={navigate} className="gm-brand gm-footer-brand">
+        <img src="/agent.png" alt="" />
+        <div className="gm-brand-copy">
+          <strong>Agent <span>Protocol</span></strong>
+          <small>© {new Date().getFullYear()} · Powered by SilviuASY</small>
+        </div>
+      </RouteLink>
+      <div className="gm-footer-links">
+        <RouteLink to="/" navigate={navigate}>Overview</RouteLink>
+        <RouteLink to="/tokenized-ip" navigate={navigate}>Tokenized IP</RouteLink>
+        <RouteLink to="/bridge" navigate={navigate}>Bridge</RouteLink>
+        <a href="https://docs.gm-agent.xyz" target="_blank" rel="noopener noreferrer">Docs <FiArrowUpRight /></a>
+      </div>
+      <span className="gm-footer-network"><img src="/soneium.png" alt="" /> Built on Soneium</span>
+    </footer>
+  );
+}
+
+// ==========================================================================
+// Transaction status dialog — no success claim before a verified receipt.
+// ==========================================================================
+function TxSuccessModal({
+  isOpen,
+  onClose,
+  tx,
+}: {
+  isOpen: boolean;
+  onClose: () => void;
+  tx: TxSuccess | null;
+}) {
+  if (!tx) return null;
+  const chain = chains.find((item) => item.id === tx.chainId);
+  const meta = getChainMeta(tx.chainId);
+  const isConfirmed = tx.status === 'confirmed';
+  const isReverted = tx.status === 'reverted';
+  const isPending = tx.status === 'pending';
+  const explorer = EXPLORER_URLS[tx.chainId];
+  const title = isConfirmed
+    ? (tx.type === 'gm' ? 'GM confirmed' : 'Deployment confirmed')
+    : isPending ? 'Transaction submitted'
+    : isReverted ? 'Transaction reverted' : 'Confirmation unavailable';
+  const description = isConfirmed
+    ? (tx.type === 'gm'
+      ? `Your GM was confirmed on ${tx.chainName}.`
+      : `Your deployment transaction was confirmed on ${tx.chainName}.`)
+    : isPending ? 'The transaction was broadcast. Waiting for its on-chain receipt.'
+    : isReverted ? 'The transaction did not complete successfully. Check the explorer for details.'
+    : 'The RPC did not return a confirmed receipt. Check the explorer for the current transaction status.';
+
+  return (
+    <Modal isOpen={isOpen} onClose={onClose} isCentered size="md" scrollBehavior="inside">
+      <ModalOverlay bg="rgba(5,8,15,.78)" backdropFilter="blur(12px)" />
+      <ModalContent
+        className="gm-dialog"
+        style={{ '--dialog-tone': meta.color } as CSSProperties}
+        color="#f0f3fa"
+        bg="#151b28"
+        borderColor={meta.color + '55'}
+        borderWidth="1px"
+        borderRadius="20px"
+        boxShadow="0 24px 80px #0009"
+        mx={3}
+      >
+        <ModalCloseButton color="#b4bed0" top={4} right={4} />
+        <ModalBody p={0}>
+          <div className="gm-dialog-top">
+            <div className="gm-dialog-chain"><ChainLogo chain={chain} /> <span>{tx.chainName}</span></div>
+            <div className={'gm-dialog-status gm-dialog-status-' + tx.status}>
+              {isConfirmed ? <FiCheckCircle /> : isPending ? <FiRefreshCw className="gm-spin" /> : <FiAlertCircle />}
+              <span>{isConfirmed ? 'Confirmed' : isPending ? 'Pending' : isReverted ? 'Reverted' : 'Not verified'}</span>
+            </div>
+            <h2>{title}</h2>
+            <p>{description}</p>
+          </div>
+          <div className="gm-dialog-body">
+            <div className="gm-tx-details">
+              <div><span>Action</span><strong>{tx.type === 'gm' ? 'Send GM' : 'Deploy contract'}</strong></div>
+              <div><span>Network</span><strong>{tx.chainName}</strong></div>
+              <div><span>Protocol fee</span><strong>{tx.isExempt ? 'SBT exempt' : 'Network-specific'}</strong></div>
+            </div>
+            <div className="gm-hash">
+              <span>Transaction hash</span>
+              <code title={tx.hash}>{tx.hash.slice(0, 15)}…{tx.hash.slice(-12)}</code>
+            </div>
+            {explorer && (
+              <a className="gm-dialog-primary" href={explorer + tx.hash} target="_blank" rel="noopener noreferrer">
+                <FiGlobe /><span>View transaction on explorer</span><FiArrowUpRight />
+              </a>
+            )}
+            <button type="button" className="gm-dialog-close" onClick={onClose}>Close</button>
+          </div>
+        </ModalBody>
+      </ModalContent>
+    </Modal>
+  );
+}
+
+// ==========================================================================
+// Local streak tracker — same localStorage schema, calendar and chain selector.
+// ==========================================================================
+function StreakTrackerModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
+  const [streakData, setStreakData] = useState<StreakData>({});
+  const [selectedChainId, setSelectedChainId] = useState<number>(SONEIUM_CHAIN_ID);
+
+  useEffect(() => {
+    if (isOpen) {
+      setStreakData(loadStreakData());
+      setSelectedChainId(SONEIUM_CHAIN_ID);
+    }
+  }, [isOpen]);
+
+  const today = useMemo(() => new Date(), [isOpen]);
+  const todayKey = toDateKey(today);
+  const monthLabel = today.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  const monthGrid = useMemo(
+    () => getMonthGrid(today.getFullYear(), today.getMonth()),
+    [today]
+  );
+  const overallDates = useMemo(() => getAllRecordedDates(streakData), [streakData]);
+  const overallStreak = computeCurrentStreak(overallDates);
+  const selectedChain = chains.find((chain) => chain.id === selectedChainId) || soneiumChain;
+  const selectedMeta = getChainMeta(selectedChainId);
+  const selectedDates = streakData[String(selectedChainId)] || [];
+  const selectedDateSet = new Set(selectedDates);
+  const selectedChainStreak = computeCurrentStreak(selectedDates);
+
+  return (
+    <Modal isOpen={isOpen} onClose={onClose} isCentered size="lg" scrollBehavior="inside">
+      <ModalOverlay bg="rgba(5,8,15,.78)" backdropFilter="blur(12px)" />
+      <ModalContent
+        className="gm-dialog gm-streak-dialog"
+        style={{ '--dialog-tone': selectedMeta.color } as CSSProperties}
+        bg="#151b28"
+        color="#f0f3fa"
+        borderColor={selectedMeta.color + '60'}
+        borderWidth="1px"
+        borderRadius="20px"
+        boxShadow="0 24px 80px #0009"
+        mx={3}
+      >
+        <ModalCloseButton color="#b4bed0" top={4} right={4} />
+        <ModalBody p={0}>
+          <div className="gm-dialog-top">
+            <div className="gm-dialog-calendar-icon"><FiCalendar /></div>
+            <h2>Streak tracker</h2>
+            <p>Local GM and deployment activity on this device.</p>
+          </div>
+          <div className="gm-dialog-body">
+            <div className="gm-streak-dialog-stats">
+              <div>
+                <span>Current streak · all chains</span>
+                <strong>{overallStreak}<small> {overallStreak === 1 ? 'day' : 'days'}</small></strong>
+              </div>
+              <div>
+                <span>{selectedChain.name} streak</span>
+                <strong>{selectedChainStreak}<small> {selectedChainStreak === 1 ? 'day' : 'days'}</small></strong>
+              </div>
+            </div>
+            <div className="gm-calendar-controls">
+              <h3>{monthLabel}</h3>
+              <label className="gm-calendar-select">
+                <ChainLogo chain={selectedChain} />
+                <select
+                  aria-label="Select calendar network"
+                  value={selectedChainId}
+                  onChange={(event) => setSelectedChainId(Number(event.target.value))}
+                >
+                  {chains.map((chain) => <option key={chain.id} value={chain.id}>{chain.name}</option>)}
+                </select>
+                <FiChevronDown />
+              </label>
+            </div>
+            <div className="gm-calendar">
+              {WEEKDAY_LABELS.map((day) => <span className="gm-weekday" key={day}>{day}</span>)}
+              {monthGrid.map((day, index) => {
+                if (day === null) return <div key={'blank-' + index} className="gm-calendar-blank" />;
+                const key = toDateKey(new Date(today.getFullYear(), today.getMonth(), day));
+                const active = selectedDateSet.has(key);
+                const isToday = key === todayKey;
+                const isFuture = day > today.getDate();
+                return (
+                  <div
+                    key={key}
+                    className={'gm-calendar-day' + (active ? ' gm-calendar-done' : '') + (isToday ? ' gm-calendar-today' : '') + (isFuture ? ' gm-calendar-future' : '')}
+                    title={key + (active ? ' · Activity recorded' : ' · No recorded activity')}
+                    aria-label={key + (active ? ' activity recorded' : ' no recorded activity')}
+                  >
+                    <span>{day}</span>
+                    {active ? <FiCheck /> : <i />}
+                  </div>
+                );
+              })}
+            </div>
+            <div className="gm-calendar-legend">
+              <span><i className="gm-legend-done" /> Activity recorded</span>
+              <span><i className="gm-legend-today" /> Today</span>
+              <span><i /> No activity</span>
+            </div>
+            <p className="gm-calendar-note"><FiInfo /> Local history is not a verified on-chain activity index.</p>
+            <button type="button" className="gm-dialog-close" onClick={onClose}>Close</button>
+          </div>
+        </ModalBody>
+      </ModalContent>
+    </Modal>
+  );
+}
+
+
 export default function GMPage() {
   useFixScroll();
-  const { address, isConnected } = useAccount();
+  const { address, isConnected, chainId: walletChainId } = useAccount();
+  const { openConnectModal } = useConnectModal();
+  const txLock = useRef(false);
   const { switchChain } = useSwitchChain();
   const { writeContractAsync } = useWriteContract();
   const toast = useToast();
   const navigate = useNavigate();
-  const [tabIndex, setTabIndex] = useState(0);
+  const location = useLocation();
+  const searchParams = useMemo(() => new URLSearchParams(location.search), [location.search]);
+  const chainParam = searchParams.get('chain') || searchParams.get('chainId');
+  const tabIndex = getGMTabIndex(location.hash, searchParams);
+  function handleTabChange(index: number) {
+    const next = getGMTabLocation(location.pathname, location.search, index);
+    if (location.hash === next.hash && location.search === next.search) return;
+    navigate(next, { preventScrollReset: true });
+  }
   const [loadingStates, setLoadingStates] = useState<Record<string, boolean>>({});
   const [loadingPhase, setLoadingPhase] = useState<Record<string, LoadingPhase>>({});
   const [isGlobalLoading, setIsGlobalLoading] = useState(false);
-  const [hasSBT, setHasSBT] = useState(false);
-  const [isCheckingSBT, setIsCheckingSBT] = useState(true);
   const [lastTx, setLastTx] = useState<TxSuccess | null>(null);
   const { isOpen: isTxModalOpen, onOpen: openTxModal, onClose: closeTxModal } = useDisclosure();
   const { isOpen: isStreakOpen, onOpen: openStreakModal, onClose: closeStreakModal } = useDisclosure();
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchParams] = useSearchParams();
-  const isGM = tabIndex === 0;
-  // Deep-link support, e.g.:
-  //   https://gm-agent.xyz/gmorning?chainId=1868&action=gm
-  //   https://gm-agent.xyz/gmorning?chainId=130&action=deploy
-  //   https://gm-agent.xyz/gmorning?chain=ink
-  // On load, this pre-fills the search box (so the matching card shows right away) and
-  // also switches to the requested tab, reusing the existing search/filter + tab state
-  // instead of adding a separate mechanism.
+  const [searchQuery, setSearchQuery] = useState(() => resolveGMChainName(chainParam));
+  const [networkFilter, setNetworkFilter] = useState<NetworkFilter>('all');
+  const [localStreak, setLocalStreak] = useState<StreakData>(() => loadStreakData());
+  // Apply chain deep links on navigation, but preserve manual filters while
+  // switching between GM and Deploy within the same linked network.
   useEffect(() => {
-    const chainParam = searchParams.get('chain') || searchParams.get('chainId');
-    if (chainParam) {
-      const normalized = chainParam.trim().toLowerCase().replace(/\s+/g, '');
-      const matched = chains.find(
-        (c) => c.name.toLowerCase().replace(/\s+/g, '') === normalized || String(c.id) === normalized
-      );
-      if (matched) {
-        setSearchQuery(matched.name);
-      }
-    }
-    const action = searchParams.get('action')?.trim().toLowerCase();
-    if (action === 'deploy') {
-      setTabIndex(1);
-    } else if (action === 'gm' || action === 'gmorning') {
-      setTabIndex(0);
-    }
-    // Only run once on mount — we don't want to fight the user if they change the
-    // search box or switch tabs manually afterwards.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  const { data: sbtBalance } = useReadContract({
+    setSearchQuery(resolveGMChainName(chainParam));
+    setNetworkFilter('all');
+  }, [chainParam]);
+  const { data: sbtBalance, isLoading: sbtLoading } = useReadContract({
     address: SBT_CONTRACT_ADDRESS as `0x${string}`,
     abi: SBT_ABI,
     functionName: 'balanceOf',
@@ -1762,12 +1564,9 @@ export default function GMPage() {
     chainId: SONEIUM_CHAIN_ID,
     query: { enabled: !!address, staleTime: 60000 },
   });
-  useEffect(() => {
-    if (sbtBalance !== undefined) {
-      setHasSBT(Number(sbtBalance) > 0);
-    }
-    setIsCheckingSBT(false);
-  }, [sbtBalance]);
+  // Derive the exemption directly from the connected wallet's current read.
+  const hasSBT = !!address && sbtBalance !== undefined && Number(sbtBalance) > 0;
+  const isCheckingSBT = !!address && sbtLoading;
   // Filter chains based on search query
   const filteredChains = useMemo(() => {
     if (!searchQuery.trim()) {
@@ -1775,9 +1574,17 @@ export default function GMPage() {
     }
     const query = searchQuery.toLowerCase().trim();
     return chains.filter(chain => 
-      chain.name.toLowerCase().includes(query)
+      chain.name.toLowerCase().includes(query) || String(chain.id).includes(query)
     );
   }, [searchQuery]);
+  const visibleChains = useMemo(() => filteredChains.filter((chain) =>
+    networkFilter === 'all' ||
+    (networkFilter === 'testnet' ? isTestnetChain(chain.id) : !isTestnetChain(chain.id))
+  ), [filteredChains, networkFilter]);
+  const activeChain = chains.find((chain) => chain.id === walletChainId);
+  const themeChain = activeChain || (filteredChains.length === 1 ? filteredChains[0] : soneiumChain);
+  const palette = chainMetadata[themeChain.id] || chainMetadata[SONEIUM_CHAIN_ID];
+
   // Open Graph / title tags — customized when a deep-link (or manual search) narrows
   // the page down to a single chain, so sharing that link gives a relevant preview.
   useEffect(() => {
@@ -1795,7 +1602,7 @@ export default function GMPage() {
     upsertMetaTag('name', 'twitter:card', 'summary');
     upsertMetaTag('name', 'twitter:title', title);
     upsertMetaTag('name', 'twitter:description', description);
-  }, [searchQuery, filteredChains]);
+  }, [searchQuery, filteredChains, location.hash, location.search]);
   // ============= Chain index lookup =============
   const chainIndexById = useMemo(() => {
     const map = new Map<number, number>();
@@ -1815,7 +1622,7 @@ export default function GMPage() {
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const { data: globalResults, refetch: refetchGlobal } = useReadContracts({
+  const { data: globalResults, isError: globalFeeError, refetch: refetchGlobal } = useReadContracts({
     contracts: globalContracts,
     query: { enabled: true, staleTime: 20000 },
   });
@@ -1864,7 +1671,7 @@ export default function GMPage() {
     const idx = chainIndexById.get(chain.id) ?? 0;
     const feeOffset = type === 'gm' ? 0 : 1;
     const feeResult = globalResults?.[idx * GLOBAL_FIELDS_PER_CHAIN + feeOffset];
-    const globalValuesLoading = !globalResults;
+    const globalValuesLoading = !globalResults && !globalFeeError;
     const fee = feeResult?.status === 'success' ? (feeResult.result as bigint) : 0n;
     const hasFeeError = !globalValuesLoading && feeResult?.status !== 'success';
     const balanceEntry = getBalance(chain.id);
@@ -1885,95 +1692,27 @@ export default function GMPage() {
     const r = globalResults[idx * GLOBAL_FIELDS_PER_CHAIN + offset];
     return r?.status === 'success' ? (r.result as bigint) : 0n;
   };
-  // ============= Header stats — deterministic, daily-growing, zero RPC cost =============
-  const displayTotalGM = useMemo(() => getGrowingStat(18954, 17, 14, 46), []);
-  const displayTotalDeploys = useMemo(() => getGrowingStat(14180, 91, 5, 18), []);
-  const displayActiveUsers = useMemo(() => getGrowingStat(4570, 53, 6, 21), []);
-  // ============= Calculează numărul de chain-uri dinamic =============
+  // The network totals are derived from the configured GM/Deploy catalog.
+  // No estimated activity, community counts, or extra RPC queries.
   const chainsCount = chains.length;
-  const stats = useMemo(() => {
-    if (isGM) {
-      return [
-        { 
-          label: 'Chains', 
-          value: chainsCount.toString(),
-          icon: '🌐', 
-          color: '#2dd4bf', 
-          description: 'Networks available', 
-          glowColor: 'rgba(45,212,191,0.3)' 
-        },
-        { 
-          label: 'Total GM', 
-          value: displayTotalGM.toLocaleString(), 
-          icon: '🌅', 
-          color: '#4ade80', 
-          description: 'GM messages on-chain', 
-          glowColor: 'rgba(74,222,128,0.3)' 
-        },
-        { 
-          label: 'Active Users', 
-          value: displayActiveUsers.toLocaleString(), 
-          icon: '👤', 
-          color: '#2563eb', 
-          description: 'Community members', 
-          glowColor: 'rgba(37,99,235,0.3)' 
-        },
-        { 
-          label: 'Fee / Action', 
-          value: 'Per Chain', 
-          icon: '⚡', 
-          color: '#2dd4bf', 
-          description: 'Varies by network', 
-          glowColor: 'rgba(45,212,191,0.3)' 
-        },
-      ];
-    } else {
-      return [
-        { 
-          label: 'Chains', 
-          value: chainsCount.toString(),
-          icon: '🌐', 
-          color: '#2dd4bf', 
-          description: 'Networks available', 
-          glowColor: 'rgba(45,212,191,0.3)' 
-        },
-        { 
-          label: 'Total Deploys', 
-          value: displayTotalDeploys.toLocaleString(), 
-          icon: '🚀', 
-          color: '#c026d3', 
-          description: 'Contracts deployed', 
-          glowColor: 'rgba(192,38,211,0.3)' 
-        },
-        { 
-          label: 'Active Users', 
-          value: displayActiveUsers.toLocaleString(), 
-          icon: '👤', 
-          color: '#2563eb', 
-          description: 'Community members', 
-          glowColor: 'rgba(37,99,235,0.3)' 
-        },
-        { 
-          label: 'Fee / Action', 
-          value: 'Per Chain', 
-          icon: '⚡', 
-          color: '#2dd4bf', 
-          description: 'Varies by network', 
-glowColor: 'rgba(45,212,191,0.3)' 
-        },
-      ];
-    }
-  }, [isGM, displayTotalGM, displayTotalDeploys, displayActiveUsers, chainsCount]);
+  const testnetCount = chains.filter(chain => isTestnetChain(chain.id)).length;
   // handleAction: robustly switch chain (polling actual wallet state instead of a fixed
   // timeout), then write. If the wallet still throws a chain-mismatch error on the first
   // attempt, resync once and retry automatically — the user never has to click twice.
   const handleAction = async (chain: any, type: 'gm' | 'deploy') => {
     const key = `${chain.id}-${type}`;
-    if (loadingStates[key] || isGlobalLoading) return;
+    if (loadingStates[key] || isGlobalLoading || txLock.current) return;
     if (!address) {
       toast({ title: 'Wallet Not Connected', description: 'Connect your wallet first.', status: 'warning', duration: 4000, isClosable: true, position: 'top-right' });
       return;
     }
+    const feeData = buildCardData(chain, type);
+    const exempt = chain.id === SONEIUM_CHAIN_ID && hasSBT;
+    if ((chain.id === SONEIUM_CHAIN_ID && isCheckingSBT) || (!exempt && (feeData.isFeeLoading || feeData.hasFeeError))) {
+      toast({ title: 'Fee not verified', description: 'Wait for the fee to load or retry verification.', status: 'warning', duration: 4000, isClosable: true, position: 'top-right' });
+      return;
+    }
+    txLock.current = true;
     // Set global loading to true - this will disable all buttons
     setIsGlobalLoading(true);
     setLoadingStates(prev => ({ ...prev, [key]: true }));
@@ -1986,6 +1725,7 @@ glowColor: 'rgba(45,212,191,0.3)'
         return next;
       });
       setIsGlobalLoading(false);
+      txLock.current = false;
     };
     try {
       // Silent chain switch — no toast, happens in background. We poll the real wallet
@@ -2043,27 +1783,44 @@ glowColor: 'rgba(45,212,191,0.3)'
           throw writeError;
         }
       }
-      // Give immediate positive feedback — the tx has been broadcast successfully.
-      setLastTx({ hash: txHash, chainName: chain.name, chainId: chain.id, type, isExempt });
+      // Broadcast and confirmation are distinct states. The explorer link is
+      // available immediately, but the streak changes only after success.
+      const submitted: TxSuccess = {
+        hash: txHash, chainName: chain.name, chainId: chain.id,
+        type, isExempt, status: 'pending',
+      };
+      setLastTx(submitted);
       openTxModal();
-      confetti({
-        particleCount: 170,
-        spread: 72,
-        origin: { y: 0.55 },
-        colors: ['#2dd4bf', '#c026d3', '#0d9488', '#f72585', '#60a5fa'],
-      });
-      // Now wait for the transaction to actually be confirmed before touching any reads.
       setLoadingPhase(prev => ({ ...prev, [key]: 'confirming' }));
       try {
-        await waitForTransactionReceipt(wagmiConfig, { hash: txHash, chainId: chain.id });
+        const receipt = await waitForTransactionReceipt(wagmiConfig, {
+          hash: txHash,
+          chainId: chain.id,
+        });
+        if (receipt.status === 'success') {
+          setLastTx({ ...submitted, status: 'confirmed' });
+          recordStreakActivity(chain.id);
+          setLocalStreak(loadStreakData());
+          try {
+            if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+              confetti({
+                particleCount: 90,
+                spread: 64,
+                origin: { y: 0.55 },
+                colors: [chainMetadata[chain.id]?.color || '#55d9e8', '#a49bfa', '#f4cb82', '#f1f5ff'],
+                disableForReducedMotion: true,
+              });
+            }
+          } catch {
+            // A visual effect must never change a confirmed transaction's status.
+          }
+        } else {
+          setLastTx({ ...submitted, status: 'reverted' });
+        }
       } catch (confirmError) {
-        // If we can't confirm (e.g. a flaky RPC), don't block the UI forever — just log it
-        // and fall through to refresh anyway; worst case the numbers are a moment early.
         console.warn('Could not confirm transaction receipt:', confirmError);
+        setLastTx({ ...submitted, status: 'unverified' });
       }
-      // Mark today as active for this chain in the local streak tracker — counts for
-      // either GM or Deploy, whichever happened first that day.
-      recordStreakActivity(chain.id);
       // NOTE: fees are intentionally NOT refetched here. They're read once on page
       // load (see the multicall + auto-retry effect below) and should stay stable —
       // re-fetching after every action used to briefly flip fee cards back into a
@@ -2093,290 +1850,2554 @@ glowColor: 'rgba(45,212,191,0.3)'
   const clearSearch = () => {
     setSearchQuery('');
   };
+
+  const pageTheme = {
+    '--accent': palette.color,
+    '--accent-glow': palette.glowColor,
+  } as CSSProperties;
+  const resetFilters = () => {
+    clearSearch();
+    setNetworkFilter('all');
+  };
+
+  function renderNetworkCards(type: 'gm' | 'deploy') {
+    if (!visibleChains.length) {
+      return <EmptyNetworks query={searchQuery} onReset={resetFilters} />;
+    }
+    return (
+      <div className="gm-network-grid">
+        {visibleChains.map((chain, index) => {
+          const key = `${chain.id}-${type}`;
+          return (
+            <NetworkCard
+              key={key}
+              chain={chain}
+              index={index}
+              type={type}
+              isLoading={!!loadingStates[key]}
+              isGlobalLoading={isGlobalLoading}
+              loadingPhase={loadingPhase[key]}
+              onAction={() => void handleAction(chain, type)}
+              onRetry={handleRetryReads}
+              hasSBT={hasSBT}
+              isCheckingSBT={isCheckingSBT}
+              isConnected={isConnected}
+              isCurrentNetwork={isConnected && chain.id === walletChainId}
+              {...buildCardData(chain, type)}
+            />
+          );
+        })}
+      </div>
+    );
+  }
+
   return (
-    <>
-      <style>{pageStyles}</style>
-      <TxSuccessModal isOpen={isTxModalOpen} onClose={closeTxModal} tx={lastTx} />
-      <StreakTrackerModal isOpen={isStreakOpen} onClose={closeStreakModal} />
-      <Box minH="100vh" bg="#03030f" position="relative" fontFamily="'Space Grotesk', sans-serif">
-        {/* Ambient orbs */}
-        <Box position="fixed" top="-10%" left="-10%" w="650px" h="650px" borderRadius="full"
-          bg="radial-gradient(circle, rgba(45,212,191,0.12) 0%, transparent 65%)"
-          filter="blur(90px)" style={{ animation: 'orbFloat 22s ease-in-out infinite' }}
-          zIndex={0} pointerEvents="none" />
-        <Box position="fixed" bottom="-10%" right="-10%" w="750px" h="750px" borderRadius="full"
-          bg="radial-gradient(circle, rgba(192,38,211,0.1) 0%, transparent 65%)"
-          filter="blur(110px)" style={{ animation: 'orbFloat 30s ease-in-out infinite 8s' }}
-          zIndex={0} pointerEvents="none" />
-        <Box position="fixed" top="45%" left="30%" w="450px" h="450px" borderRadius="full"
-          bg="radial-gradient(circle, rgba(37,99,235,0.08) 0%, transparent 65%)"
-          filter="blur(70px)" style={{ animation: 'orbFloat 18s ease-in-out infinite reverse 4s' }}
-          zIndex={0} pointerEvents="none" />
-        {/* subtle dot grid */}
-        <Box
-          position="fixed" top={0} left={0} right={0} bottom={0} zIndex={0} pointerEvents="none" opacity={0.018}
-          bgImage="radial-gradient(rgba(255,255,255,0.9) 1px, transparent 1px)"
-          bgSize="32px 32px"
+    <div className="gm-page" data-wallet-chain={walletChainId || 0} style={pageTheme}>
+      <style>{GM_STYLES}</style>
+      <a className="gm-skip" href="#gm-workspace" onClick={scrollToGMWorkspace}>Skip to network actions</a>
+      <PageHeader navigate={navigate} />
+      <main className="gm-shell gm-main">
+        <Hero
+          count={chainsCount}
+          isConnected={isConnected}
+          activeChain={activeChain}
+          localStreak={localStreak}
+          onStreak={openStreakModal}
         />
-        <Container maxW="1440px" position="relative" zIndex={1} px={{ base: 3, md: 6, lg: 8 }} py={{ base: 4, md: 8 }}>
-          {/* ─── Header ─── */}
-          <Flex justify="space-between" align="center" mb={{ base: 6, md: 10 }}
-            direction={{ base: 'column', md: 'row' }} gap={{ base: 3, md: 0 }}>
-            <HStack spacing={4}>
-              <Button
-                onClick={() => navigate('/')}
-                variant="ghost" size={{ base: 'sm', md: 'md' }}
-                leftIcon={<ChevronLeftIcon />}
-                color="gray.500"
-                _hover={{ color: 'white', bg: 'rgba(45,212,191,0.08)', borderColor: 'rgba(45,212,191,0.25)' }}
-                borderRadius="xl" border="1px solid rgba(255,255,255,0.07)"
-                fontFamily="'Space Grotesk', sans-serif" fontWeight="500"
-                transition="all 0.2s"
-              >
-                Back
-              </Button>
-              <Box h="36px" w="1px" bg="rgba(255,255,255,0.05)" display={{ base: 'none', md: 'block' }} />
-              <VStack align="start" spacing={0.5}>
-                <HStack spacing={3} align="center">
-                  {/* live dot */}
-                  <Box w="7px" h="7px" borderRadius="full" bg="#4ade80"
-                    boxShadow="0 0 8px rgba(74,222,128,0.8)"
-                    style={{ animation: 'pulseGlow 2.5s ease-in-out infinite' }} />
-                  <Heading
-                    fontSize={{ base: 'xl', md: '2xl', lg: '3xl' }} fontWeight="800"
-                    bgGradient="linear(135deg, #2dd4bf 0%, #0d9488 50%, #5eead4 100%)"
-                    bgClip="text" letterSpacing="-0.03em"
-                    fontFamily="'Space Grotesk', sans-serif"
-                  >
-                    GM &amp; Deploy
-                  </Heading>
-                  <Badge
-                    bg="rgba(45,212,191,0.1)" color="#2dd4bf" fontSize="9px"
-                    px={2} py={0.5} borderRadius="full"
-                    border="1px solid rgba(45,212,191,0.2)"
-                    fontFamily="'Space Mono', monospace"
-                  >
-                    v2.1
-                  </Badge>
-                </HStack>
-                <Text color="gray.600" fontSize={{ base: '9px', md: '10px' }} letterSpacing="0.2em"
-                  fontFamily="'Space Mono', monospace" textTransform="uppercase">
-                  {chainsCount} Networks · GM · Deploy · Earn
-                </Text>
-              </VStack>
-            </HStack>
-            {/* Search Bar + Streak button + Connect Button */}
-            <HStack spacing={3} align="center" w={{ base: 'full', md: 'auto' }} flexWrap="wrap">
-              <InputGroup size="md" flex="1" maxW={{ base: 'full', md: '260px' }} minW={{ base: '0', md: '200px' }}>
-                <InputLeftElement pointerEvents="none" h="full">
-                  <SearchIcon color="gray.500" boxSize={4} />
-                </InputLeftElement>
-                <Input
-                  placeholder="Search chain by name..."
-                  aria-label="Search chain by name"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  bg="rgba(4,4,14,0.85)"
-                  border="1px solid rgba(255,255,255,0.1)"
-                  borderRadius="xl"
-                  color="gray.300"
-                  fontSize="sm"
-                  h="42px"
-                  _placeholder={{ color: 'gray.500', fontSize: 'sm' }}
-                  _hover={{ borderColor: 'rgba(45,212,191,0.4)' }}
-                  _focus={{
-                    borderColor: 'rgba(45,212,191,0.5)',
-                    boxShadow: '0 0 30px rgba(45,212,191,0.1)',
-                    bg: 'rgba(4,4,14,0.95)',
-                  }}
-                  fontFamily="'Space Grotesk', sans-serif"
-                  pr="36px"
-                />
-                {searchQuery && (
-                  <InputRightElement h="full" w="36px">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={clearSearch}
-                      aria-label="Clear search"
-                      _hover={{ bg: 'rgba(255,255,255,0.08)' }}
-                      color="gray.500"
-                      borderRadius="full"
-                      minW="24px"
-                      h="24px"
-                      p={0}
-                    >
-                      <CloseIcon boxSize={3} />
-                    </Button>
-                  </InputRightElement>
+
+        <NetworkSummary
+          total={chainsCount}
+          testnets={testnetCount}
+          connected={isConnected}
+          onConnect={openConnectModal}
+        />
+
+        <section className="gm-workspace" id="gm-workspace" tabIndex={-1} aria-label="Network actions">
+          <Tabs variant="unstyled" index={tabIndex} onChange={handleTabChange} isLazy lazyBehavior="unmount" className="gm-tabs">
+            <div className="gm-workspace-top">
+              <TabList className="gm-tab-list" aria-label="Action type">
+                <Tab className="gm-tab gm-tab-gm">
+                  <span className="gm-tab-icon"><FiSun /></span>
+                  <span>Say GM</span>
+                </Tab>
+                <Tab className="gm-tab gm-tab-deploy">
+                  <span className="gm-tab-icon"><FiCode /></span>
+                  <span>Deploy contract</span>
+                </Tab>
+              </TabList>
+              <div className="gm-workspace-meta">
+                {address && !isCheckingSBT && hasSBT ? (
+                  <SBTIndicator />
+                ) : (
+                  <><FiShield /><span>Confirm every transaction in your wallet</span></>
                 )}
-              </InputGroup>
-              <Tooltip label="View your GM & Deploy streak" hasArrow placement="top">
-                <Button
-                  onClick={openStreakModal}
-                  h="42px" px={4} borderRadius="xl" variant="outline"
-                  borderColor="rgba(249,115,22,0.35)"
-                  bg="rgba(249,115,22,0.06)"
-                  color="#f97316"
-                  fontWeight="700" fontSize="sm"
-                  flexShrink={0}
-                  leftIcon={<Text as="span" fontSize="15px">🔥</Text>}
-                  _hover={{
-                    bg: 'rgba(249,115,22,0.12)',
-                    borderColor: 'rgba(249,115,22,0.6)',
-                    transform: 'translateY(-1px)',
-                  }}
-                  transition="all 0.2s"
-                  fontFamily="'Space Grotesk', sans-serif"
-                >
-                  Streak
-                </Button>
-              </Tooltip>
-              <Box className="wallet-connect-btn" display={{ base: 'none', md: 'block' }} _hover={{ transform: 'scale(1.02)' }} transition="transform 0.2s">
-                <ConnectButton chainStatus="full" accountStatus="full" showBalance={{ smallScreen: false, largeScreen: false }} />
-              </Box>
-            </HStack>
-          </Flex>
-          {/* Mobile wallet */}
-          <Box className="wallet-connect-btn" display={{ base: 'flex', md: 'none' }} justifyContent="center" mb={5}>
-            <ConnectButton chainStatus="full" accountStatus="full" showBalance={{ smallScreen: false, largeScreen: false }} />
-          </Box>
-          {/* SBT Banner */}
-          {address && !isCheckingSBT && hasSBT && (
-            <MotionBox initial={{ opacity: 0, y: -12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3 }} mb={5}>
-              <Box
-                bg="rgba(45,212,191,0.04)" border="1px solid rgba(45,212,191,0.18)"
-                borderRadius="2xl" p={3.5} backdropFilter="blur(14px)"
-                position="relative" overflow="hidden"
-              >
-                <Box position="absolute" top={0} left={0} right={0} h="1px"
-                  bgGradient="linear(90deg, transparent, #2dd4bf, #0d9488, transparent)" />
-                <Flex align="center" gap={3}>
-                  <Flex w="36px" h="36px" align="center" justify="center"
-                    bg="rgba(45,212,191,0.1)" border="1px solid rgba(45,212,191,0.2)" borderRadius="full" flexShrink={0}>
-                    <StarIcon color="#2dd4bf" boxSize={4} />
-                  </Flex>
-                  <Box>
-                    <Text fontSize="sm" fontWeight="700" color="#2dd4bf" fontFamily="'Space Grotesk', sans-serif">
-                      SBT Holder — Benefits Active
-                    </Text>
-                    <Text fontSize="xs" color="gray.500" fontFamily="'Space Grotesk', sans-serif">
-                      All GM and Deploy actions on Soneium are free for your wallet.
-                    </Text>
-                  </Box>
-                </Flex>
-              </Box>
-            </MotionBox>
-          )}
-          {/* Stats */}
-          <SimpleGrid columns={{ base: 2, md: 4 }} spacing={{ base: 2.5, md: 5 }} mb={{ base: 7, md: 10 }}>
-            {stats.map((stat, i) => (
-              <StatCard key={stat.label} stat={stat} index={i} />
-            ))}
-          </SimpleGrid>
-          {/* Tabs + Cards */}
-          <Tabs variant="unstyled" index={tabIndex} onChange={setTabIndex} isFitted>
-            <TabList
-              bg="rgba(4,4,14,0.85)" borderRadius="2xl" p={1.5}
-              border="1px solid rgba(255,255,255,0.05)" backdropFilter="blur(16px)"
-            >
-              <Tab
-                _selected={{
-                  bg: 'rgba(45,212,191,0.1)', color: '#2dd4bf',
-                  border: '1px solid rgba(45,212,191,0.22)',
-                  boxShadow: '0 0 28px rgba(45,212,191,0.1), inset 0 1px 0 rgba(255,255,255,0.05)',
-                }}
-                color="gray.600" borderRadius="xl" fontWeight="600"
-                fontSize={{ base: 'xs', md: 'sm' }} py={{ base: 2.5, md: 3 }}
-                border="1px solid transparent"
-                _hover={{ color: 'gray.300' }} transition="all 0.25s"
-                fontFamily="'Space Grotesk', sans-serif"
-              >
-                🌅 Say GM
-              </Tab>
-              <Tab
-                _selected={{
-                  bg: 'rgba(192,38,211,0.08)', color: '#e879f9',
-                  border: '1px solid rgba(192,38,211,0.2)',
-                  boxShadow: '0 0 28px rgba(192,38,211,0.08), inset 0 1px 0 rgba(255,255,255,0.05)',
-                }}
-                color="gray.600" borderRadius="xl" fontWeight="600"
-                fontSize={{ base: 'xs', md: 'sm' }} py={{ base: 2.5, md: 3 }}
-                border="1px solid transparent"
-                _hover={{ color: 'gray.300' }} transition="all 0.25s"
-                fontFamily="'Space Grotesk', sans-serif"
-              >
-                🚀 Deploy Contract
-              </Tab>
-            </TabList>
+              </div>
+            </div>
+
+            <NetworkToolbar
+              query={searchQuery}
+              onSearch={setSearchQuery}
+              onClear={clearSearch}
+              filter={networkFilter}
+              onFilter={setNetworkFilter}
+              shown={visibleChains.length}
+              total={chainsCount}
+              busy={isGlobalLoading}
+            />
+
             <TabPanels>
-              {/* ─── GM Tab ─── */}
-              <TabPanel px={0} pt={6}>
-                {filteredChains.length === 0 ? (
-                  <NoChainsFound query={searchQuery} />
-                ) : (
-                  <SimpleGrid columns={{ base: 1, sm: 2, md: 2, lg: 3, xl: 5 }} spacing={{ base: 4, md: 5 }}>
-                    {filteredChains.map((chain, index) => {
-                      const key = `${chain.id}-gm`;
-                      const isLoading = loadingStates[key] || false;
-                      const cardData = buildCardData(chain, 'gm');
-                      return (
-                        <ActionCard
-                          key={chain.id}
-                          chain={chain}
-                          index={index}
-                          type="gm"
-                          isLoading={isLoading}
-                          isGlobalLoading={isGlobalLoading}
-                          loadingPhase={loadingPhase[key]}
-                          onAction={() => handleAction(chain, 'gm')}
-                          onRetry={handleRetryReads}
-                          hasSBT={hasSBT}
-                          isConnected={isConnected}
-                          {...cardData}
-                        />
-                      );
-                    })}
-                  </SimpleGrid>
-                )}
-                <InfoSection isGM={true} />
-              </TabPanel>
-              {/* ─── Deploy Tab ─── */}
-              <TabPanel px={0} pt={6}>
-                {filteredChains.length === 0 ? (
-                  <NoChainsFound query={searchQuery} />
-                ) : (
-                  <SimpleGrid columns={{ base: 1, sm: 2, md: 2, lg: 3, xl: 5 }} spacing={{ base: 4, md: 5 }}>
-                    {filteredChains.map((chain, index) => {
-                      const key = `${chain.id}-deploy`;
-                      const isLoading = loadingStates[key] || false;
-                      const cardData = buildCardData(chain, 'deploy');
-                      return (
-                        <ActionCard
-                          key={chain.id}
-                          chain={chain}
-                          index={index}
-                          type="deploy"
-                          isLoading={isLoading}
-                          isGlobalLoading={isGlobalLoading}
-                          loadingPhase={loadingPhase[key]}
-                          onAction={() => handleAction(chain, 'deploy')}
-                          onRetry={handleRetryReads}
-                          hasSBT={hasSBT}
-                          isConnected={isConnected}
-                          {...cardData}
-                        />
-                      );
-                    })}
-                  </SimpleGrid>
-                )}
-                <InfoSection isGM={false} />
-              </TabPanel>
+              <TabPanel className="gm-tab-panel" p={0}>{renderNetworkCards('gm')}</TabPanel>
+              <TabPanel className="gm-tab-panel" p={0}>{renderNetworkCards('deploy')}</TabPanel>
             </TabPanels>
           </Tabs>
-          <Footer />
-        </Container>
-      </Box>
-    </>
+          <div className="gm-disclosure">
+            <FiInfo />
+            <p>Protocol fees exclude network gas. Review the final transaction in your wallet before confirming. Testnet actions use testnet assets.</p>
+          </div>
+        </section>
+
+        <InfoSection />
+        <Footer navigate={navigate} />
+      </main>
+      <TxSuccessModal isOpen={isTxModalOpen} onClose={closeTxModal} tx={lastTx} />
+      <StreakTrackerModal isOpen={isStreakOpen} onClose={closeStreakModal} />
+    </div>
   );
 }
+
+
+const GM_STYLES = `
+/* ==========================================================================
+   GMorning — Refined visual system
+   Each chain has its own accent. The background stays solid and neutral.
+   ========================================================================== */
+.gm-page,
+.gm-dialog {
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #eef2fa;
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+.gm-page {
+  --bg: #090c13;
+  --surface: #151c29;
+  --muted: #a9b5c9;
+  --dim: #8794ab;
+  --text: #eef2fa;
+  --accent-hi: color-mix(in srgb,var(--accent) 44%,#ffffff);
+  --accent-low: color-mix(in srgb,var(--accent) 19%,#1d2635);
+  --accent-gradient: linear-gradient(112deg,var(--accent-hi),color-mix(in srgb,var(--accent) 65%,#c1d9ff) 55%,#c5b7f4);
+  --gold: #f2ce91;
+  min-height: 100vh;
+  background: var(--bg);
+  isolation: isolate;
+}
+
+.gm-page *,
+.gm-page *::before,
+.gm-page *::after,
+.gm-dialog *,
+.gm-dialog *::before,
+.gm-dialog *::after {
+  box-sizing: border-box;
+}
+
+.gm-page h1,
+.gm-page h2,
+.gm-page h3,
+.gm-page p,
+.gm-dialog h2,
+.gm-dialog h3,
+.gm-dialog p {
+  margin: 0;
+}
+
+.gm-page a,
+.gm-dialog a {
+  text-decoration: none;
+  color: inherit;
+}
+
+.gm-page button,
+.gm-page input,
+.gm-dialog button,
+.gm-dialog select {
+  font: inherit;
+}
+
+.gm-page button,
+.gm-dialog button,
+.gm-dialog select {
+  cursor: pointer;
+}
+
+.gm-page button:disabled {
+  cursor: not-allowed;
+}
+
+.gm-page a:focus-visible,
+.gm-page button:focus-visible,
+.gm-page input:focus-visible,
+.gm-dialog button:focus-visible,
+.gm-dialog a:focus-visible,
+.gm-dialog select:focus-visible {
+  outline: 2px solid #e1e9fa;
+  outline-offset: 3px;
+}
+
+.gm-page svg,
+.gm-dialog svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+.gm-page ::selection {
+  color: #fff;
+  background: color-mix(in srgb,var(--accent) 35%,#263349);
+}
+
+.gm-shell {
+  width: 100%;
+  max-width: 1512px;
+  margin-inline: auto;
+  padding-inline: 32px;
+}
+
+.gm-skip {
+  position: fixed;
+  top: 8px;
+  left: 16px;
+  z-index: 9999;
+  transform: translateY(-180%);
+  padding: 9px 14px;
+  border-radius: 9px;
+  background: var(--accent-hi);
+  color: #101520 !important;
+  font-weight: 700;
+}
+
+.gm-skip:focus {
+  transform: translateY(0);
+}
+
+#gm-workspace {
+  scroll-margin-top: 94px;
+}
+
+/* ==========================================================================
+   Header — aligned with Agent Protocol Signature Edition.
+   ========================================================================== */
+.gm-header {
+  position: sticky;
+  top: 0;
+  z-index: 25;
+  border-bottom: 1px solid color-mix(in srgb,var(--accent) 26%,#323b4b);
+  background: linear-gradient(108deg,var(--accent-low),#111622 35%,#101722 75%,var(--accent-low));
+  backdrop-filter: blur(20px);
+  box-shadow: 0 7px 30px #0005, inset 0 1px 0 #ffffff0f;
+}
+
+.gm-header::after {
+  content: "";
+  position: absolute;
+  height: 1px;
+  bottom: -1px;
+  left: 6%;
+  right: 6%;
+  pointer-events: none;
+  background: linear-gradient(90deg,transparent 5%,var(--accent) 35%,#b1b2f3 60%,transparent 90%);
+  background-size: 170% 100%;
+  opacity: .73;
+  animation: gm-header-light 13s ease-in-out infinite alternate;
+}
+
+.gm-header-inner {
+  min-height: 77px;
+  display: grid;
+  grid-template-columns: minmax(max-content,1fr) max-content minmax(max-content,1fr);
+  align-items: center;
+  gap: 20px;
+}
+
+.gm-header-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.gm-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 39px;
+  padding-inline: 11px;
+  border: 1px solid #435069;
+  border-radius: 10px;
+  background: linear-gradient(155deg,#2c3545,#1c2330);
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: inset 0 1px 0 #ffffff1b,0 4px 12px #0003;
+  transition: background .22s,border-color .22s,transform .22s;
+}
+
+.gm-back:hover {
+  border-color: var(--accent-hi);
+  background: var(--accent-low);
+  transform: translateX(-1px);
+}
+
+.gm-back svg {
+  width: 15px;
+  height: 15px;
+}
+
+.gm-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.gm-brand > img {
+  width: 43px;
+  height: 43px;
+  flex: 0 0 43px;
+  object-fit: cover;
+  border: 1px solid color-mix(in srgb,var(--accent) 60%,#475264);
+  border-radius: 11px;
+  box-shadow: 0 0 18px color-mix(in srgb,var(--accent) 18%,transparent);
+  transition: box-shadow .22s,border-color .22s,transform .22s;
+}
+
+.gm-brand:hover > img {
+  transform: translateY(-1px);
+  border-color: var(--accent-hi);
+  box-shadow: 0 0 20px color-mix(in srgb,var(--accent) 32%,transparent);
+}
+
+.gm-brand-copy {
+  min-width: 0;
+}
+
+.gm-brand-copy strong {
+  display: block;
+  font-size: 17px;
+  letter-spacing: -.045em;
+  font-weight: 800;
+  line-height: 1.2;
+  color: #f3f5fa;
+  white-space: nowrap;
+}
+
+.gm-brand-copy strong span {
+  color: var(--accent-hi);
+}
+
+.gm-brand-copy small {
+  display: block;
+  font-size: 10px;
+  margin-top: 4px;
+  color: #aab7ca;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.gm-nav {
+  justify-self: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background:
+    linear-gradient(180deg,#1d2431,#141a25 58%,#111722) padding-box,
+    linear-gradient(115deg,color-mix(in srgb,var(--accent) 48%,#343b4c),#3b4558 50%,#66617b) border-box;
+  box-shadow: inset 0 1px 0 #ffffff12,0 5px 22px #0004,0 0 18px color-mix(in srgb,var(--accent) 8%,transparent);
+  white-space: nowrap;
+  width: max-content;
+}
+
+.gm-nav-link {
+  position: relative;
+  height: 39px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  gap: 7px;
+  padding-inline: 11px;
+  line-height: 1;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 650;
+  color: #c7d2e3 !important;
+  transition: color .22s,border-color .22s,background .22s,transform .22s,box-shadow .22s;
+}
+
+.gm-nav-link > svg {
+  width: 15px;
+  height: 15px;
+  color: #acb9ce;
+}
+
+.gm-nav-current,
+.gm-nav-link:hover {
+  color: var(--accent-hi) !important;
+  border-color: color-mix(in srgb,var(--accent) 40%,#3b4559);
+  background: linear-gradient(155deg,var(--accent-low),#222b39);
+  box-shadow: inset 0 1px 0 #ffffff1e,0 4px 16px color-mix(in srgb,var(--accent) 10%,transparent);
+}
+
+.gm-nav-current > svg,
+.gm-nav-link:hover > svg {
+  color: var(--accent-hi);
+}
+
+.gm-nav-current::after {
+  content: "";
+  position: absolute;
+  height: 1px;
+  bottom: 1px;
+  left: 20%;
+  right: 20%;
+  background: var(--accent-hi);
+  box-shadow: 0 0 7px var(--accent);
+  border-radius: 2px;
+}
+
+.gm-nav-divider {
+  height: 24px;
+  width: 1px;
+  margin-inline: 2px;
+  flex: 0 0 1px;
+  background: linear-gradient(transparent,#68738b,transparent);
+}
+
+.gm-nav-ip {
+  overflow: hidden;
+  isolation: isolate;
+  border-color: #e4ba788f;
+  background: linear-gradient(155deg,#62472f,#382d2c 65%);
+  color: #ffe4b4 !important;
+  box-shadow: inset 0 1px 0 #fff0c72c,0 0 17px #e6b3631b;
+}
+
+.gm-nav-ip::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(110deg,transparent,#fff0c83b,transparent);
+  transform: translateX(-125%);
+  pointer-events: none;
+  animation: gm-sheen 10s ease-in-out 2s infinite;
+}
+
+.gm-nav-ip > svg,
+.gm-nav-ip:hover > svg {
+  color: #ffe4b4;
+}
+
+.gm-nav-ip:hover {
+  border-color: #f7cf8e;
+  color: #fff1d2 !important;
+  background: linear-gradient(155deg,#765437,#42312c);
+  transform: translateY(-1px);
+  box-shadow: inset 0 1px 0 #fff0c74a,0 4px 20px #e6b36332;
+}
+
+.gm-nav-ip > .gm-nav-arrow {
+  width: 12px;
+  height: 12px;
+}
+
+.gm-wallet {
+  justify-self: end;
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  justify-content: flex-end;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.gm-wallet-button {
+  flex: 0 0 auto;
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  justify-content: center;
+  height: 42px;
+  padding-inline: 11px;
+  border: 1px solid #435069;
+  background: linear-gradient(155deg,#2c3546,#1a222f);
+  border-radius: 10px;
+  color: #eef2fa;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  line-height: 1.1;
+  transition: background .22s,border-color .22s,transform .22s,box-shadow .22s;
+  box-shadow: inset 0 1px 0 #ffffff20,0 4px 12px #0003;
+}
+
+.gm-wallet-button:hover {
+  border-color: var(--accent-hi);
+  background: var(--accent-low);
+  transform: translateY(-1px);
+  box-shadow: inset 0 1px 0 #ffffff2d,0 5px 18px color-mix(in srgb,var(--accent) 12%,transparent);
+}
+
+.gm-wallet-network {
+  background: linear-gradient(150deg,var(--accent-low),#1a222f);
+  border-color: color-mix(in srgb,var(--accent) 43%,#435069);
+  color: var(--accent-hi);
+}
+
+.gm-wallet-button > img {
+  display: block;
+  width: 19px;
+  height: 19px;
+  object-fit: contain;
+  border-radius: 50%;
+}
+
+.gm-wallet-button > svg {
+  width: 15px;
+  height: 15px;
+}
+
+.gm-wallet-button .gm-wallet-chevron {
+  width: 11px;
+  height: 11px;
+}
+
+.gm-wallet-connect {
+  background: var(--accent-gradient);
+  color: #121926;
+  border-color: var(--accent-hi);
+}
+
+.gm-wallet-connect:hover {
+  background: var(--accent-hi);
+  color: #121926;
+}
+
+.gm-wallet-connect-short {
+  display: none;
+}
+
+.gm-wallet-placeholder {
+  width: 120px;
+  height: 42px;
+  border-radius: 10px;
+  background: #222b3a;
+}
+
+/* ==========================================================================
+   Hero and local activity.
+   ========================================================================== */
+/* Refined Edition — open layout, with emphasis reserved for network cards. */
+.gm-main {
+  padding-top: 30px;
+  padding-bottom: 24px;
+}
+
+.gm-hero {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) minmax(300px,410px);
+  align-items: center;
+  gap: clamp(24px,4vw,70px);
+  margin-bottom: 22px;
+  animation: gm-enter .48s ease both;
+}
+
+.gm-hero-content { min-width: 0; }
+
+.gm-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+  color: #b7c5d8;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.gm-eyebrow-icon { width: 16px; height: 16px; color: var(--accent-hi); }
+.gm-eyebrow-line { height: 13px; width: 1px; background: #394559; }
+.gm-eyebrow-network {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent-hi);
+}
+.gm-eyebrow-network img,.gm-eyebrow-network svg {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  border-radius: 50%;
+}
+
+.gm-hero h1 {
+  margin-block: 11px 9px;
+  color: #f4f6fb;
+  font-size: clamp(35px,3.8vw,56px);
+  line-height: 1.1;
+  font-weight: 820;
+  letter-spacing: -.055em;
+}
+
+.gm-hero h1 > span {
+  color: var(--accent-hi);
+  background: var(--accent-gradient);
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.gm-hero-content > p {
+  max-width: 660px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.gm-hero-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 13px;
+  min-height: 28px;
+  color: var(--accent-hi) !important;
+  font-size: 12px;
+  font-weight: 720;
+  transition: color .22s;
+}
+
+.gm-hero-link svg { width: 14px; height: 14px; transition: transform .22s; }
+.gm-hero-link:hover { color: #f0f8ff !important; }
+.gm-hero-link:hover svg { transform: translateY(3px); }
+
+/* Streak stays visible, but is no longer a card inside the hero. */
+.gm-streak-preview {
+  min-width: 0;
+  padding: 3px 0 3px 26px;
+  border-left: 1px solid #354050;
+}
+
+.gm-streak-top {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+.gm-streak-heading-icon { width: 21px; height: 21px; color: #e6c591; }
+.gm-streak-top > div { min-width: 0; flex: 1; }
+.gm-streak-top h2 { font-size: 13px; line-height: 1.25; font-weight: 750; }
+.gm-streak-top p { margin-top: 3px; color: #a4b1c5; font-size: 11px; }
+.gm-streak-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 2px 0 6px;
+  flex-shrink: 0;
+  border: 0;
+  background: transparent;
+  color: #e9c78e;
+  font-size: 11px !important;
+  font-weight: 690 !important;
+  transition: color .2s,transform .2s;
+}
+.gm-streak-link svg { width: 13px; height: 13px; }
+.gm-streak-link:hover { color: #fff0cd; transform: translateY(-1px); }
+
+.gm-quiet-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  flex: 0 0 auto;
+  min-height: 34px;
+  padding-inline: 9px;
+  border: 1px solid #465267;
+  border-radius: 8px;
+  background: linear-gradient(150deg,#2d3545,#202735);
+  color: #dfe6f3;
+  font-size: 11px !important;
+  font-weight: 680 !important;
+  line-height: 1.2;
+  transition: background .2s,color .2s,border-color .2s,transform .2s;
+}
+
+.gm-quiet-button:hover {
+  color: var(--accent-hi);
+  border-color: var(--accent-hi);
+  transform: translateY(-1px);
+}
+
+.gm-quiet-button svg {
+  width: 13px;
+  height: 13px;
+}
+
+.gm-streak-value {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin-block: 10px 6px;
+}
+.gm-streak-value strong {
+  color: #f0d09a;
+  font-size: 30px;
+  line-height: 1;
+  font-weight: 800;
+  letter-spacing: -.045em;
+  font-variant-numeric: tabular-nums;
+}
+.gm-streak-value > div > span { color: #bbc5d8; font-size: 13px; font-weight: 650; }
+
+.gm-today {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #c9b78e;
+  font-size: 10px;
+  white-space: nowrap;
+}
+.gm-today svg { width: 13px; height: 13px; }
+.gm-today-complete { color: #91e0b7; }
+
+/* Compact weekday markers, not another row of boxed cards. */
+.gm-mini-calendar {
+  display: grid;
+  grid-template-columns: repeat(7,minmax(0,1fr));
+  gap: 5px;
+}
+.gm-mini-day {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: 4px;
+  padding-block: 4px 1px;
+  line-height: 1.1;
+  color: #9eacc2;
+}
+.gm-mini-day > span { display: block; font-size: 10px; }
+.gm-mini-day > i {
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+  border: 1px solid transparent;
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.gm-mini-day svg { width: 14px; height: 14px; }
+.gm-mini-done > i { color: #b8f1d9; background: #1e3b32; }
+.gm-mini-today > i { border-color: #b8955f; color: #f4d39b; }
+.gm-mini-today.gm-mini-done > i { color: #a9edc9; border-color: #67be9a; }
+.gm-mini-today > span { color: #e8c999; }
+
+/* Real catalog totals — a single unboxed, responsive line. */
+.gm-overview-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 24px;
+  padding-block: 12px;
+  margin-bottom: 20px;
+  border-top: 1px solid #313b4a;
+  border-bottom: 1px solid #313b4a;
+  color: #b5c3d6;
+  font-size: 12px;
+}
+.gm-overview-counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px 22px;
+  min-width: 0;
+}
+.gm-overview-total,.gm-overview-metric {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.gm-overview-total { color: #d7e1ef; }
+.gm-overview-total > svg { width: 16px; height: 16px; color: var(--accent-hi); margin-right: 1px; }
+.gm-overview-line strong { font-weight: 780; color: #f0f5fd; font-variant-numeric: tabular-nums; }
+.gm-overview-metric > i { width: 6px; height: 6px; border-radius: 50%; }
+.gm-mainnet-dot { background: #7fdab0; }
+.gm-testnet-dot { background: #82bde7; }
+.gm-overview-connect {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  background: transparent;
+  color: var(--accent-hi);
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  padding: 3px 0;
+}
+.gm-overview-connect svg { width: 15px; height: 15px; }
+.gm-overview-connect:hover { color: #f2f7ff; }
+
+/* Quiet wallet-level status; the Soneium card retains its existing fee display. */
+.gm-sbt-inline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 7px;
+  color: #a5dbbe;
+  font-size: 11px;
+  line-height: 1.45;
+}
+.gm-sbt-inline > svg { color: #8ed8ac; width: 15px; height: 15px; }
+.gm-sbt-inline strong { color: #c1e9d2; font-weight: 750; }
+.gm-sbt-separator { color: #71917f; }
+.gm-sbt-gas { color: #9ab0b1; }
+
+/* ==========================================================================
+   Workspace controls — mode tabs, search and network filters.
+   ========================================================================== */
+.gm-workspace {
+  min-width: 0;
+}
+
+.gm-workspace-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.gm-tabs .gm-tab-list {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 5px;
+  padding: 5px;
+  border: 1px solid #3c4659;
+  border-radius: 13px;
+  background: linear-gradient(180deg,#202735,#121924);
+  box-shadow: inset 0 1px 0 #ffffff15,0 6px 16px #0003;
+}
+
+.gm-tabs .gm-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  flex: 0 0 auto;
+  height: 42px;
+  min-width: 145px;
+  padding-inline: 15px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  color: #b8c5d8;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.1;
+  white-space: nowrap;
+  transition: color .2s,border-color .2s,background .2s,box-shadow .2s;
+}
+
+.gm-tab-icon {
+  display: grid;
+  place-items: center;
+  width: 23px;
+  height: 23px;
+  border-radius: 6px;
+  background: #293344;
+  color: #b8c6da;
+}
+
+.gm-tab-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.gm-tabs .gm-tab:hover {
+  color: #f0f3fa;
+  background: #252e3d;
+}
+
+.gm-tabs .gm-tab[aria-selected="true"] {
+  color: #f3f6fb;
+  border-color: color-mix(in srgb,var(--tab-tone) 55%,#455066);
+  background: linear-gradient(150deg,color-mix(in srgb,var(--tab-tone) 23%,#293141),#222b3b);
+  box-shadow: inset 0 1px 0 #ffffff24,0 5px 15px color-mix(in srgb,var(--tab-tone) 12%,transparent);
+}
+
+.gm-tab-gm {
+  --tab-tone: #7dddc7;
+}
+
+.gm-tab-deploy {
+  --tab-tone: #bc91f8;
+}
+
+.gm-tab[aria-selected="true"] .gm-tab-icon {
+  color: color-mix(in srgb,var(--tab-tone) 70%,#fff);
+  background: color-mix(in srgb,var(--tab-tone) 24%,#243141);
+}
+
+.gm-tab[aria-selected="true"]::after {
+  position: absolute;
+  content: "";
+  bottom: 1px;
+  left: 18%;
+  right: 18%;
+  height: 1px;
+  background: var(--tab-tone);
+  box-shadow: 0 0 9px var(--tab-tone);
+  opacity: .85;
+  border-radius: 2px;
+}
+
+.gm-workspace-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #adbbce;
+  font-size: 11px;
+}
+
+.gm-workspace-meta svg {
+  color: var(--accent-hi);
+  width: 15px;
+  height: 15px;
+}
+
+.gm-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 13px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.gm-toolbar-heading {
+  min-width: 0;
+}
+
+.gm-toolbar-heading h2 {
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -.035em;
+  line-height: 1.2;
+}
+
+.gm-toolbar-heading > span {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 4px;
+  color: #a6b3c8;
+  font-size: 11px;
+}
+
+.gm-toolbar-pending {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #f4d39b;
+}
+
+.gm-toolbar-pending svg {
+  width: 12px;
+  height: 12px;
+}
+
+.gm-toolbar-controls {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.gm-filter {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid #384458;
+  border-radius: 10px;
+  background: #131a26;
+}
+
+.gm-filter button {
+  height: 34px;
+  padding-inline: 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: #aebbd0;
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+  transition: color .18s,background .18s,border-color .18s;
+}
+
+.gm-filter button[aria-pressed="true"] {
+  border-color: color-mix(in srgb,var(--accent) 43%,#485267);
+  color: var(--accent-hi);
+  background: var(--accent-low);
+  box-shadow: inset 0 1px 0 #ffffff16;
+}
+
+.gm-filter button:hover {
+  color: #fff;
+}
+
+.gm-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 42px;
+  padding-inline: 11px;
+  min-width: 220px;
+  width: min(290px,100%);
+  border: 1px solid #3c4658;
+  border-radius: 10px;
+  background: #141b27;
+  box-shadow: inset 0 1px 0 #ffffff0a;
+  transition: border-color .22s,box-shadow .22s;
+}
+
+.gm-search:focus-within {
+  border-color: var(--accent-hi);
+  box-shadow: 0 0 0 3px color-mix(in srgb,var(--accent) 12%,transparent);
+}
+
+.gm-search > svg {
+  width: 16px;
+  height: 16px;
+  color: #9bacbf;
+}
+
+.gm-search input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: 0 !important;
+  padding: 0;
+  background: transparent;
+  color: #f0f3fa;
+  font-size: 12px;
+}
+
+.gm-search input::placeholder {
+  color: #8d9cb1;
+}
+
+.gm-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.gm-search button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  border-radius: 6px;
+  color: #9fabbe;
+  transition: color .18s,background .18s;
+}
+
+.gm-search button:hover {
+  color: #fff;
+  background: #2b3648;
+}
+
+.gm-search button svg {
+  width: 15px;
+  height: 15px;
+}
+
+.gm-tabs .gm-tab-panel {
+  padding: 0;
+}
+
+/* ==========================================================================
+   Compact, chain-specific action cards.
+   ========================================================================== */
+.gm-network-grid {
+  display: grid;
+  grid-template-columns: repeat(4,minmax(0,1fr));
+  gap: 13px;
+  align-items: stretch;
+}
+
+.gm-network-card {
+  --chain-hi: color-mix(in srgb,var(--chain) 50%,#ffffff);
+  --chain-surface: color-mix(in srgb,var(--chain) 13%,#222b3a);
+  position: relative;
+  isolation: isolate;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 15px;
+  border-radius: 15px;
+  border: 1px solid color-mix(in srgb,var(--chain) 32%,#41495b);
+  background:
+    radial-gradient(ellipse at 92% 0%,color-mix(in srgb,var(--chain) 17%,transparent),transparent 66%),
+    linear-gradient(145deg,#222a37,#19212d 55%,#131a24);
+  box-shadow: inset 0 1px 0 #ffffff16, 0 10px 25px #0003;
+  animation: gm-enter .38s var(--enter-delay) ease both;
+  transition: border-color .22s ease, box-shadow .22s ease, transform .22s ease;
+}
+
+.gm-network-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  height: 1px;
+  left: 8%;
+  right: 8%;
+  border-radius: 2px;
+  opacity: .78;
+  background: linear-gradient(90deg,transparent,var(--chain-hi),transparent);
+  background-size: 160% 100%;
+  pointer-events: none;
+  transition: background-position .6s ease,opacity .22s ease;
+}
+
+.gm-network-card:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb,var(--chain) 72%,#556077);
+  box-shadow: inset 0 1px 0 #ffffff25,0 15px 30px #0005,0 0 22px color-mix(in srgb,var(--chain) 13%,transparent);
+}
+
+.gm-network-card:hover::before {
+  opacity: 1;
+  background-position: 100% 50%;
+}
+
+.gm-network-current {
+  border-color: color-mix(in srgb,var(--chain) 68%,#5a667c);
+  box-shadow: inset 0 1px 0 #ffffff27,0 12px 29px #0004,0 0 19px color-mix(in srgb,var(--chain) 12%,transparent);
+}
+
+.gm-card-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.gm-chain-emblem {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 46px;
+  height: 46px;
+  flex: 0 0 46px;
+  border: 1px solid color-mix(in srgb,var(--chain) 42%,#596078);
+  border-radius: 12px;
+  color: var(--chain-hi);
+  background: linear-gradient(150deg,var(--chain-surface),#111925);
+  box-shadow: inset 0 1px 0 #ffffff20,0 3px 16px color-mix(in srgb,var(--chain) 13%,transparent);
+  transition: border-color .25s,box-shadow .25s;
+}
+
+.gm-chain-emblem > img,
+.gm-chain-emblem > svg {
+  width: 29px;
+  height: 29px;
+  border-radius: 50%;
+  object-fit: contain;
+  transition: transform .25s,filter .25s;
+}
+
+.gm-network-card:hover .gm-chain-emblem {
+  border-color: var(--chain-hi);
+}
+
+.gm-network-card:hover .gm-chain-emblem img {
+  transform: scale(1.09);
+  filter: drop-shadow(0 0 6px color-mix(in srgb,var(--chain) 60%,transparent));
+}
+
+.gm-card-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.gm-card-name h3 {
+  display: block;
+  font-size: 15px;
+  font-weight: 780;
+  letter-spacing: -.025em;
+  line-height: 1.25;
+  color: #f1f4fb;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gm-card-name > span {
+  display: block;
+  color: #a6b3c8;
+  font-size: 10px;
+  margin-top: 4px;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+
+.gm-icon-button {
+  display: grid;
+  place-items: center;
+  width: 31px;
+  height: 31px;
+  flex: 0 0 31px;
+  border-radius: 8px;
+  border: 1px solid #465166;
+  background: #232c3a;
+  color: #c3cee0;
+  transition: background .22s,border-color .22s,color .22s,transform .22s;
+}
+
+.gm-icon-button svg {
+  width: 15px;
+  height: 15px;
+}
+
+.gm-icon-button:hover {
+  color: var(--chain-hi);
+  border-color: var(--chain-hi);
+  background: var(--chain-surface);
+  transform: translateY(-1px);
+}
+
+.gm-card-statuses {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-height: 25px;
+  margin-top: 10px;
+  margin-bottom: 9px;
+}
+
+.gm-network-badge,
+.gm-current-badge,
+.gm-exempt-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  border: 1px solid #4a5668;
+  color: #c3cddc;
+  background: #222b38;
+}
+
+.gm-network-badge i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #acbdcc;
+  flex-shrink: 0;
+}
+
+.gm-testnet {
+  background: #263d50;
+  border-color: #6ea3cf6c;
+  color: #b1defc;
+}
+
+.gm-testnet i {
+  background: #9ad9ff;
+}
+
+.gm-current-badge {
+  color: var(--chain-hi);
+  background: var(--chain-surface);
+  border-color: color-mix(in srgb,var(--chain) 57%,#3f4b60);
+}
+
+.gm-exempt-badge {
+  color: #a7e8c5;
+  border-color: #70bc9b7a;
+  background: #24453c;
+}
+
+.gm-current-badge svg,
+.gm-exempt-badge svg {
+  width: 11px;
+  height: 11px;
+}
+
+.gm-card-finance {
+  margin-bottom: 12px;
+  padding: 3px 10px;
+  border: 1px solid #46516585;
+  border-radius: 9px;
+  background: #0e1621a3;
+  box-shadow: inset 0 1px 0 #ffffff09;
+}
+
+.gm-finance-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 35px;
+  min-width: 0;
+}
+
+.gm-finance-row > span:first-child {
+  color: #acb8cc;
+  font-size: 11px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.gm-finance-row + .gm-finance-row {
+  border-top: 1px solid #3a465975;
+}
+
+.gm-fee-value {
+  display: inline-flex;
+  justify-content: flex-end;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+}
+
+.gm-fee-value strong,
+.gm-balance-row > strong {
+  color: #f1f4fa;
+  font-weight: 730;
+  font-size: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.gm-fee-value > span,
+.gm-balance-row small {
+  font-size: 9px;
+  color: #a6b3c7;
+  font-weight: 600;
+}
+
+.gm-fee-exempt {
+  align-items: center;
+}
+
+.gm-fee-exempt strong {
+  color: #9ce8bd;
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.gm-fee-exempt strong svg {
+  width: 12px;
+  height: 12px;
+}
+
+.gm-fee-exempt del {
+  font-size: 9px;
+  color: #8795ab;
+}
+
+.gm-balance-row > strong {
+  font-size: 11px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.gm-fee-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px !important;
+  font-weight: 730 !important;
+  color: #ffd2a1;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.gm-fee-retry svg {
+  width: 12px;
+  height: 12px;
+}
+
+.gm-fee-loading {
+  height: 12px;
+  width: 69px;
+  border-radius: 5px;
+  background: linear-gradient(100deg,#384356,#4a5669,#384356);
+  background-size: 200% 100%;
+  animation: gm-loading 1.5s ease infinite;
+}
+
+.gm-balance-loading {
+  width: 53px;
+}
+
+.gm-balance-muted {
+  color: #9baac0;
+  font-size: 11px;
+}
+
+.gm-balance-row .gm-balance-warning {
+  color: #f2c08d;
+}
+
+.gm-card-actions {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.gm-action-button {
+  display: flex;
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 41px;
+  padding: 7px 10px;
+  border: 1px solid color-mix(in srgb,var(--chain-hi) 70%,#ffffff);
+  border-radius: 9px;
+  background: linear-gradient(135deg,var(--chain-hi),color-mix(in srgb,var(--chain) 64%,#f0e9fa));
+  color: #101723;
+  font-size: 12px !important;
+  font-weight: 770 !important;
+  line-height: 1.2;
+  box-shadow: inset 0 1px 0 #ffffff7c,0 4px 15px color-mix(in srgb,var(--chain) 16%,transparent);
+  transition: transform .22s,box-shadow .22s,border-color .22s,background .22s;
+}
+
+.gm-action-button > span {
+  flex: 1;
+  text-align: left;
+}
+
+.gm-action-button svg {
+  width: 15px;
+  height: 15px;
+}
+
+.gm-action-button .gm-action-arrow {
+  width: 13px;
+  height: 13px;
+  transition: transform .2s;
+}
+
+.gm-action-button::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: linear-gradient(110deg,transparent 15%,#ffffff55 48%,transparent 82%);
+  transform: translateX(-120%);
+  transition: transform .62s cubic-bezier(.2,.8,.2,1);
+  pointer-events: none;
+}
+
+.gm-action-button:not(:disabled):hover {
+  transform: translateY(-1px);
+  box-shadow: inset 0 1px 0 #ffffff90,0 7px 22px color-mix(in srgb,var(--chain) 28%,transparent);
+}
+
+.gm-action-button:not(:disabled):hover::before {
+  transform: translateX(120%);
+}
+
+.gm-action-button:not(:disabled):hover .gm-action-arrow {
+  transform: translateX(2px);
+}
+
+.gm-action-button:not(:disabled):active {
+  transform: scale(.985);
+}
+
+.gm-action-button:disabled {
+  color: #b9c3d4;
+  border-color: #485468;
+  background: linear-gradient(145deg,#293343,#202a38);
+  box-shadow: inset 0 1px 0 #ffffff10;
+}
+
+.gm-action-button[data-state="pending"] {
+  color: #f3d9ab;
+  border-color: #b68b536b;
+  background: linear-gradient(145deg,#48382d,#2b2b32);
+}
+
+.gm-action-button[data-state="connect"] {
+  color: var(--chain-hi);
+  border-color: color-mix(in srgb,var(--chain) 45%,#485468);
+  background: linear-gradient(145deg,var(--chain-surface),#26303f);
+  box-shadow: inset 0 1px 0 #ffffff15;
+}
+
+.gm-card-utilities {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) minmax(0,1fr);
+  gap: 6px;
+}
+
+.gm-utility {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  min-width: 0;
+  border: 1px solid #455063a0;
+  background: linear-gradient(150deg,#252e3c,#1c2330);
+  color: #c8d2e2 !important;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 650;
+  white-space: nowrap;
+  transition: background .22s,color .22s,border-color .22s;
+}
+
+.gm-utility:hover {
+  border-color: var(--chain-hi);
+  color: var(--chain-hi) !important;
+  background: var(--chain-surface);
+}
+
+.gm-utility svg {
+  width: 12px;
+  height: 12px;
+}
+
+.gm-utility svg:last-child {
+  width: 10px;
+  height: 10px;
+}
+
+.gm-empty {
+  min-height: 225px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 9px;
+  padding: 25px;
+  border: 1px solid #3a4457;
+  border-radius: 15px;
+  background: #141b27;
+}
+
+.gm-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--accent-low);
+  color: var(--accent-hi);
+  border: 1px solid color-mix(in srgb,var(--accent) 40%,#465267);
+}
+
+.gm-empty-icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+.gm-empty h3 {
+  font-size: 17px;
+  font-weight: 750;
+}
+
+.gm-empty p {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.gm-disclosure {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 8px;
+  margin-top: 15px;
+  color: #aebace;
+  font-size: 11px;
+  line-height: 1.6;
+  text-align: left;
+}
+.gm-disclosure svg { width: 14px; height: 14px; color: var(--accent-hi); margin-top: 2px; }
+
+/* Editorial guide and footer — no outer or inner decorative cards. */
+.gm-guide {
+  margin-top: 30px;
+  padding-block: 19px 0;
+  border-top: 1px solid #313b4a;
+}
+.gm-guide > h2 {
+  margin-bottom: 15px;
+  font-size: 17px;
+  line-height: 1.3;
+  font-weight: 780;
+  letter-spacing: -.025em;
+}
+.gm-guide-grid {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: 28px;
+}
+.gm-guide-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+.gm-guide-item + .gm-guide-item {
+  border-left: 1px solid #313b4a;
+  padding-left: 24px;
+}
+.gm-guide-gm { --guide-tone: #83dcbc; }
+.gm-guide-deploy { --guide-tone: #b69bf0; }
+.gm-guide-wallet { --guide-tone: #e6c591; }
+.gm-guide-item-icon { width: 18px; height: 18px; margin-top: 2px; color: var(--guide-tone); }
+.gm-guide-item h3 {
+  color: var(--guide-tone);
+  font-size: 13px;
+  font-weight: 750;
+  margin-bottom: 4px;
+}
+.gm-guide-item p { color: #b3bfd1; font-size: 12px; line-height: 1.65; }
+
+.gm-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 26px;
+  padding: 16px 0 7px;
+  border-top: 1px solid #313b4a;
+}
+
+.gm-footer-brand > img {
+  width: 32px;
+  height: 32px;
+  flex-basis: 32px;
+  border-radius: 8px;
+  box-shadow: none;
+}
+
+.gm-footer-brand strong {
+  font-size: 13px;
+}
+
+.gm-footer-brand small {
+  font-size: 9px;
+  margin-top: 2px;
+}
+
+.gm-footer-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 15px;
+}
+
+.gm-footer-links a {
+  color: #c1ccdc;
+  font-size: 11px;
+  font-weight: 650;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: color .18s;
+}
+
+.gm-footer-links a:hover {
+  color: var(--accent-hi);
+}
+
+.gm-footer-links svg {
+  width: 10px;
+  height: 10px;
+}
+
+.gm-footer-network {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #c1ccdc;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.gm-footer-network > img {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  border-radius: 50%;
+}
+
+/* ==========================================================================
+   Chakra-portalled dialogs. All surfaces use explicit scoped styles.
+   ========================================================================== */
+.gm-dialog {
+  --dialog-hi: color-mix(in srgb,var(--dialog-tone) 48%,#ffffff);
+  --dialog-soft: color-mix(in srgb,var(--dialog-tone) 15%,#263040);
+  overflow: hidden;
+}
+
+.gm-dialog-top {
+  position: relative;
+  padding: 23px 23px 19px;
+  border-bottom: 1px solid #465064;
+  background:
+    radial-gradient(ellipse at 10% 0%,color-mix(in srgb,var(--dialog-tone) 22%,transparent),transparent 70%),
+    linear-gradient(140deg,#2a3344,#1c2330 66%);
+}
+
+.gm-dialog-top::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  height: 2px;
+  left: 0;
+  right: 0;
+  background: linear-gradient(90deg,var(--dialog-tone),#ada6ed,#e9c38b);
+  pointer-events: none;
+}
+
+.gm-dialog-chain {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--dialog-hi);
+  margin-bottom: 11px;
+}
+
+.gm-dialog-chain img,
+.gm-dialog-chain svg {
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  object-fit: contain;
+}
+
+.gm-dialog-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #e7cc9d;
+  background: #44392d;
+  border: 1px solid #a68a6175;
+  border-radius: 7px;
+  padding: 5px 8px;
+  font-size: 11px;
+  font-weight: 720;
+  line-height: 1.1;
+  margin-bottom: 11px;
+}
+
+.gm-dialog-status svg {
+  width: 14px;
+  height: 14px;
+}
+
+.gm-dialog-status-confirmed {
+  color: #abebc7;
+  background: #26473c;
+  border-color: #7ec5a67a;
+}
+
+.gm-dialog-status-reverted {
+  color: #ffb1b0;
+  background: #553135;
+  border-color: #dd7b7c8a;
+}
+
+.gm-dialog-top h2 {
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -.04em;
+  margin-bottom: 6px;
+}
+
+.gm-dialog-top p {
+  font-size: 13px;
+  color: #bdc9dc;
+  line-height: 1.6;
+}
+
+.gm-dialog-body {
+  padding: 19px 23px 22px;
+}
+
+.gm-tx-details {
+  display: grid;
+  gap: 7px;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  margin-bottom: 13px;
+}
+
+.gm-tx-details > div {
+  min-width: 0;
+  border: 1px solid #414c60;
+  background: #131b27;
+  border-radius: 9px;
+  padding: 10px;
+}
+
+.gm-tx-details span,
+.gm-hash > span {
+  display: block;
+  font-size: 10px;
+  color: #acb8ce;
+  margin-bottom: 5px;
+}
+
+.gm-tx-details strong {
+  display: block;
+  font-size: 11px;
+  font-weight: 750;
+  color: #edf2f8;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.gm-hash {
+  border: 1px solid #414d61;
+  border-radius: 10px;
+  background: #121a26;
+  padding: 12px;
+  margin-bottom: 15px;
+}
+
+.gm-hash code {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--dialog-hi);
+  font-size: 12px;
+  font-family: ui-monospace,SFMono-Regular,Consolas,monospace;
+}
+
+.gm-dialog-primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding-inline: 12px;
+  min-height: 42px;
+  border: 1px solid var(--dialog-hi);
+  border-radius: 10px;
+  background: linear-gradient(135deg,var(--dialog-hi),color-mix(in srgb,var(--dialog-tone) 60%,#e0e5f7));
+  color: #121926 !important;
+  font-size: 12px;
+  font-weight: 750;
+  box-shadow: inset 0 1px 0 #ffffff70;
+  transition: opacity .2s,transform .2s;
+}
+
+.gm-dialog-primary:hover {
+  transform: translateY(-1px);
+  opacity: .94;
+}
+
+.gm-dialog-primary svg {
+  width: 15px;
+  height: 15px;
+}
+
+.gm-dialog-close {
+  height: 35px;
+  width: 100%;
+  margin-top: 9px;
+  border-radius: 8px;
+  color: #b5c1d4;
+  background: #202937;
+  border: 1px solid #414d60;
+  font-size: 12px !important;
+  font-weight: 650 !important;
+  transition: color .2s,border-color .2s;
+}
+
+.gm-dialog-close:hover {
+  color: #fff;
+  border-color: var(--dialog-hi);
+}
+
+.gm-dialog-calendar-icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 11px;
+  color: var(--dialog-hi);
+  background: var(--dialog-soft);
+  border: 1px solid color-mix(in srgb,var(--dialog-tone) 40%,#4b576c);
+  margin-bottom: 10px;
+}
+
+.gm-dialog-calendar-icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+.gm-streak-dialog-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+  margin-bottom: 17px;
+}
+
+.gm-streak-dialog-stats > div {
+  border: 1px solid #465065;
+  border-radius: 10px;
+  background: #121a26;
+  padding: 12px;
+  min-width: 0;
+}
+
+.gm-streak-dialog-stats > div > span {
+  font-size: 11px;
+  color: #adbacf;
+  line-height: 1.2;
+  display: block;
+}
+
+.gm-streak-dialog-stats strong {
+  display: block;
+  font-size: 29px;
+  color: #f2ce91;
+  font-weight: 800;
+  letter-spacing: -.03em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  margin-top: 6px;
+}
+
+.gm-streak-dialog-stats > div:last-child strong {
+  color: var(--dialog-hi);
+}
+
+.gm-streak-dialog-stats small {
+  font-size: 12px;
+  color: #b5c2d5;
+  font-weight: 650;
+}
+
+.gm-calendar-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.gm-calendar-controls h3 {
+  font-size: 15px;
+  font-weight: 750;
+  color: #edf2fa;
+}
+
+.gm-calendar-select {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 9px;
+  height: 36px;
+  border: 1px solid color-mix(in srgb,var(--dialog-tone) 40%,#4e586b);
+  border-radius: 9px;
+  background: #222c3b;
+  min-width: 0;
+  max-width: 205px;
+}
+
+.gm-calendar-select img {
+  height: 17px;
+  width: 17px;
+  object-fit: contain;
+  border-radius: 50%;
+}
+
+.gm-calendar-select select {
+  appearance: none;
+  height: 34px;
+  min-width: 0;
+  max-width: 100%;
+  background: transparent;
+  color: #f1f4fb;
+  border: 0;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.gm-calendar-select select option {
+  background: #151d2b;
+  color: #f1f4fb;
+}
+
+.gm-calendar-select svg {
+  color: var(--dialog-hi);
+  width: 13px;
+  height: 13px;
+}
+
+.gm-calendar {
+  display: grid;
+  grid-template-columns: repeat(7,minmax(0,1fr));
+  gap: 5px;
+  text-align: center;
+}
+
+.gm-weekday {
+  color: #9daac0;
+  font-size: 10px;
+  font-weight: 650;
+  padding-block: 3px;
+}
+
+.gm-calendar-day {
+  min-height: 42px;
+  aspect-ratio: 1.2;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  background: #19212d;
+  border: 1px solid #3c475a;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 650;
+  color: #a5b1c6;
+  font-variant-numeric: tabular-nums;
+}
+
+.gm-calendar-day i {
+  width: 5px;
+  height: 5px;
+  display: block;
+  border-radius: 50%;
+  background: #526075;
+}
+
+.gm-calendar-day svg {
+  width: 13px;
+  height: 13px;
+  color: var(--dialog-hi);
+}
+
+.gm-calendar-done {
+  background: var(--dialog-soft);
+  border-color: color-mix(in srgb,var(--dialog-tone) 60%,#4c586c);
+  color: #f0f5fb;
+}
+
+.gm-calendar-today {
+  border-color: var(--dialog-hi);
+  box-shadow: inset 0 1px 0 #ffffff20,0 0 10px color-mix(in srgb,var(--dialog-tone) 15%,transparent);
+  color: var(--dialog-hi);
+}
+
+.gm-calendar-future {
+  opacity: .46;
+}
+
+.gm-calendar-legend {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 11px;
+  margin-top: 14px;
+  font-size: 10px;
+  color: #afbbce;
+}
+
+.gm-calendar-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.gm-calendar-legend i {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  background: #293544;
+  border: 1px solid #526075;
+}
+
+.gm-calendar-legend .gm-legend-done {
+  background: var(--dialog-soft);
+  border-color: var(--dialog-tone);
+}
+
+.gm-calendar-legend .gm-legend-today {
+  background: transparent;
+  border-color: var(--dialog-hi);
+}
+
+.gm-calendar-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: #9eabc0;
+  font-size: 11px;
+  margin-block: 11px !important;
+}
+
+.gm-calendar-note svg {
+  width: 13px;
+  height: 13px;
+  margin-top: 2px;
+}
+
+/* ==========================================================================
+   Responsive layout and motion.
+   ========================================================================== */
+.gm-spin {
+  animation: gm-spin .9s linear infinite;
+}
+
+@keyframes gm-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes gm-enter {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes gm-header-light {
+  from { background-position: 0% 50%; }
+  to { background-position: 100% 50%; }
+}
+
+@keyframes gm-sheen {
+  0%,76% { transform: translateX(-125%); }
+  90%,100% { transform: translateX(125%); }
+}
+
+@keyframes gm-loading {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+
+@media (min-width: 1500px) {
+  .gm-network-grid {
+    grid-template-columns: repeat(5,minmax(0,1fr));
+  }
+}
+
+@media (max-width: 1399px) {
+  .gm-shell {
+    padding-inline: 24px;
+  }
+  .gm-header-inner {
+    gap: 13px;
+  }
+  .gm-nav-link {
+    padding-inline: 9px;
+    font-size: 12px;
+  }
+  .gm-hero {
+    grid-template-columns: minmax(0,1fr) minmax(285px,350px);
+    gap: 28px;
+  }
+}
+
+@media (max-width: 1190px) {
+  .gm-header-inner {
+    grid-template-columns: minmax(0,1fr) max-content;
+    min-height: 0;
+    gap: 9px 12px;
+    padding-block: 10px;
+  }
+  .gm-header-identity {
+    grid-row: 1;
+    grid-column: 1;
+  }
+  .gm-wallet {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .gm-nav {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  #gm-workspace {
+    scroll-margin-top: 148px;
+  }
+  .gm-network-grid {
+    grid-template-columns: repeat(3,minmax(0,1fr));
+  }
+  .gm-toolbar-controls {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 880px) {
+  .gm-main {
+    padding-top: 25px;
+  }
+  .gm-hero {
+    grid-template-columns: minmax(0,1fr) minmax(250px,300px);
+    gap: 20px;
+    margin-bottom: 18px;
+  }
+  .gm-hero h1 {
+    font-size: clamp(31px,5vw,47px);
+  }
+  .gm-hero-content > p {
+    font-size: 13px;
+  }
+  .gm-streak-preview {
+    padding-left: 17px;
+  }
+  .gm-overview-counts { gap: 8px 14px; }
+  .gm-network-grid {
+    grid-template-columns: repeat(2,minmax(0,1fr));
+    gap: 11px;
+  }
+  .gm-toolbar-controls {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .gm-search {
+    flex: 1;
+    width: auto;
+    max-width: 100%;
+  }
+  .gm-guide-grid {
+    gap: 14px;
+  }
+  .gm-guide-item + .gm-guide-item { padding-left: 14px; }
+}
+
+@media (max-width: 760px) {
+  .gm-hero {
+    grid-template-columns: minmax(0,1fr);
+    gap: 18px;
+  }
+  .gm-streak-preview {
+    padding: 13px 0 0;
+    border-left: 0;
+    border-top: 1px solid #313b4a;
+  }
+  .gm-guide-grid { grid-template-columns: minmax(0,1fr); gap: 16px; }
+  .gm-guide-item + .gm-guide-item { border-left: 0; padding-left: 0; }
+}
+
+@media (max-width: 650px) {
+  .gm-shell {
+    padding-inline: 15px;
+  }
+  .gm-header-inner {
+    gap: 8px;
+  }
+  .gm-header-identity {
+    gap: 7px;
+  }
+  .gm-back {
+    width: 35px;
+    height: 35px;
+    padding: 0;
+    flex: 0 0 35px;
+  }
+  .gm-back span {
+    display: none;
+  }
+  .gm-brand {
+    gap: 7px;
+  }
+  .gm-brand > img {
+    width: 35px;
+    height: 35px;
+    flex-basis: 35px;
+    border-radius: 9px;
+  }
+  .gm-brand-copy strong {
+    font-size: 14px;
+  }
+  .gm-brand-copy small {
+    font-size: 9px;
+  }
+  .gm-wallet {
+    gap: 5px;
+  }
+  .gm-wallet-button {
+    height: 36px;
+    padding-inline: 8px;
+    font-size: 11px !important;
+  }
+  .gm-wallet-network,
+  .gm-wallet-account {
+    width: 36px;
+    min-width: 36px;
+    max-width: 36px;
+    padding: 0;
+  }
+  .gm-wallet-network > span,
+  .gm-wallet-account > span,
+  .gm-wallet-button .gm-wallet-chevron {
+    display: none;
+  }
+  .gm-wallet-connect-full {
+    display: none;
+  }
+  .gm-wallet-connect-short {
+    display: inline;
+  }
+  .gm-nav {
+    width: 100%;
+    gap: 3px;
+    padding: 4px;
+    border-radius: 11px;
+  }
+  .gm-nav-link {
+    height: 33px;
+    gap: 4px;
+    padding-inline: 7px;
+    font-size: 10px;
+  }
+  .gm-nav-link > svg {
+    width: 12px;
+    height: 12px;
+  }
+  .gm-nav-ip > .gm-nav-arrow {
+    width: 10px;
+    height: 10px;
+  }
+  .gm-nav-divider {
+    margin-inline: 0;
+    height: 19px;
+  }
+  #gm-workspace {
+    scroll-margin-top: 120px;
+  }
+  .gm-main {
+    padding-top: 22px;
+  }
+  .gm-hero {
+    grid-template-columns: minmax(0,1fr);
+    gap: 17px;
+  }
+  .gm-hero h1 {
+    font-size: clamp(34px,8vw,49px);
+    margin-block: 11px;
+  }
+  .gm-hero-link { margin-top: 10px; }
+  .gm-overview-line { margin-bottom: 16px; padding-block: 10px; }
+  .gm-overview-counts { gap: 8px 12px; font-size: 11px; }
+  .gm-streak-value { margin-top: 8px; }
+  .gm-workspace-top {
+    gap: 8px;
+    margin-bottom: 15px;
+  }
+  .gm-tabs .gm-tab-list {
+    width: 100%;
+  }
+  .gm-tabs .gm-tab {
+    flex: 1;
+    min-width: 0;
+    gap: 7px;
+    height: 39px;
+    padding-inline: 10px;
+    font-size: 12px;
+  }
+  .gm-workspace-meta {
+    font-size: 10px;
+  }
+  .gm-toolbar-heading h2 {
+    font-size: 20px;
+  }
+  .gm-toolbar-controls {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 7px;
+  }
+  .gm-filter {
+    justify-content: space-between;
+  }
+  .gm-filter button {
+    flex: 1;
+    padding-inline: 7px;
+  }
+  .gm-search {
+    width: 100%;
+    flex: 0 0 42px;
+  }
+  .gm-network-grid {
+    gap: 10px;
+  }
+  .gm-network-card {
+    padding: 12px;
+  }
+  .gm-chain-emblem {
+    width: 39px;
+    height: 39px;
+    flex-basis: 39px;
+  }
+  .gm-chain-emblem > img,
+  .gm-chain-emblem > svg {
+    width: 25px;
+    height: 25px;
+  }
+  .gm-card-name h3 {
+    font-size: 14px;
+  }
+  .gm-guide {
+    margin-top: 24px;
+    padding-top: 15px;
+  }
+  .gm-footer {
+    justify-content: center;
+    gap: 13px;
+  }
+  .gm-footer-brand {
+    justify-content: center;
+  }
+  .gm-footer-links {
+    justify-content: center;
+  }
+}
+
+@media (max-width: 520px) {
+  .gm-network-grid {
+    grid-template-columns: minmax(0,1fr);
+  }
+  .gm-network-card {
+    padding: 14px;
+  }
+  .gm-chain-emblem {
+    width: 44px;
+    height: 44px;
+    flex-basis: 44px;
+  }
+  .gm-chain-emblem > img,
+  .gm-chain-emblem > svg {
+    width: 28px;
+    height: 28px;
+  }
+  .gm-card-name h3 {
+    font-size: 16px;
+  }
+  .gm-card-finance {
+    padding-inline: 12px;
+  }
+  .gm-finance-row {
+    min-height: 36px;
+  }
+  .gm-action-button {
+    min-height: 43px;
+  }
+  .gm-utility {
+    height: 35px;
+  }
+}
+
+@media (max-width: 380px) {
+  .gm-shell {
+    padding-inline: 11px;
+  }
+  .gm-brand > img {
+    width: 31px;
+    height: 31px;
+    flex-basis: 31px;
+  }
+  .gm-brand-copy strong {
+    font-size: 13px;
+  }
+  .gm-brand-copy small {
+    font-size: 8px;
+  }
+  .gm-header-identity {
+    gap: 6px;
+  }
+  .gm-back {
+    width: 30px;
+    height: 33px;
+    flex-basis: 30px;
+  }
+  .gm-nav-link {
+    padding-inline: 5px;
+    gap: 3px;
+  }
+  .gm-nav-ip > .gm-nav-arrow {
+    display: none;
+  }
+  .gm-overview-counts { gap: 7px 10px; }
+  .gm-mini-calendar { gap: 2px; }
+  .gm-streak-top { gap: 8px; }
+  .gm-dialog-top,
+  .gm-dialog-body {
+    padding-inline: 14px;
+  }
+  .gm-tx-details {
+    gap: 5px;
+  }
+  .gm-tx-details > div {
+    padding: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gm-page *,
+  .gm-page *::before,
+  .gm-page *::after,
+  .gm-dialog,
+  .gm-dialog *,
+  .gm-dialog *::before,
+  .gm-dialog *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+`;

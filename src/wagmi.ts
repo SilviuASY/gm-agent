@@ -19,8 +19,8 @@ export const inkChain = {
   name: 'Ink',
   nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
   rpcUrls: {
-    default: { http: ['https://rpc-qnd.inkonchain.com'] },
-    public: { http: ['https://rpc-qnd.inkonchain.com'] },
+    default: { http: ['https://ink-rpc.publicnode.com'] },
+    public: { http: ['https://ink-rpc.publicnode.com'] },
   },
   iconUrl: '/ink.png',
 } as const
@@ -578,7 +578,7 @@ export const arbitrumChain = {
   name: 'Arbitrum',
   nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
   rpcUrls: {
-    default: { http: ['https://arbitrum-one-public.nodies.app'] },
+    default: { http: ['https://arbitrum-one.rpc.sentio.xyz'] },
     public: { http: ['https://arb1.arbitrum.io/rpc'] },
   },
   iconUrl: '/arbitrum.png',

@@ -739,7 +739,7 @@ export default function App() {
   }
 
   function gmLink(action: "gm" | "deploy") {
-    return "/gmorning?chainId=" + targetChainId + "#" + action;
+    return "/gmorning#" + action;
   }
 
   const theme = {
